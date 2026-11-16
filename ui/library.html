@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Library</title>
+<style>
+:root { --bg: #eef0ee; --surface: #fff; --ink: #15191d; --muted: #5a636d; --line: #d6dad6; --accent: #d52b1e;
+  --body: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg: #101316; --surface: #191d21; --ink: #e7eaec; --muted: #9aa3ad; --line: #2b3136; --accent: #ff5747; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+main { max-width: 820px; margin: 0 auto; padding: 32px 16px 64px; display: grid; gap: 24px; }
+h1 { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+input { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; }
+ul { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+li { display: grid; grid-template-columns: 1fr auto; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); align-items: center; }
+li:last-child { border-bottom: 0; }
+li a { color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+button { border: 0; background: none; color: var(--muted); cursor: pointer; font: inherit; }
+button:hover { color: var(--accent); }
+.empty { padding: 14px; color: var(--muted); }
+.head { display: flex; justify-content: space-between; align-items: baseline; }
+</style>
+</head>
+<body>
+<main>
+  <input id="q" type="search" placeholder="Search bookmarks and history" aria-label="Search bookmarks and history">
+  <section><h1>Bookmarks</h1><ul id="bm"></ul></section>
+  <section><div class="head"><h1>History</h1><button id="clear">Clear history</button></div><ul id="hi"></ul></section>
+</main>
+<script>
+const { invoke } = window.__TAURI__.core;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let data = { bookmarks: [], history: [] };
+const when = ms => new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+function row(e, removable) {
+  return `<li><div><a href="${esc(e.url)}">${esc(e.title || e.url)}</a><small>${esc(e.url)}</small></div>
+    ${removable ? `<button data-rm="${esc(e.url)}" aria-label="Remove bookmark">Remove</button>` : `<time>${when(e.at)}</time>`}</li>`;
+}
+function render() {
+  const q = document.getElementById("q").value.toLowerCase();
+  const f = e => !q || e.url.toLowerCase().includes(q) || (e.title || "").toLowerCase().includes(q);
+  const bm = data.bookmarks.filter(f), hi = data.history.filter(f);
+  document.getElementById("bm").innerHTML = bm.length ? bm.map(e => row(e, true)).join("") : `<li class="empty">No bookmarks yet. Press ⌘D on any page.</li>`;
+  document.getElementById("hi").innerHTML = hi.length ? hi.map(e => row(e, false)).join("") : `<li class="empty">No history yet.</li>`;
+}
+async function load() { data = await invoke("get_library"); render(); }
+document.getElementById("q").addEventListener("input", render);
+document.getElementById("bm").addEventListener("click", async e => { const b = e.target.closest("[data-rm]"); if (b) { await invoke("remove_bookmark", { url: b.dataset.rm }); load(); } });
+document.getElementById("clear").addEventListener("click", async e => {
+  const b = e.target;
+  if (b.dataset.armed) { await invoke("clear_history"); load(); b.textContent = "Clear history"; delete b.dataset.armed; }
+  else { b.dataset.armed = "1"; b.textContent = "Click again to clear"; setTimeout(() => { b.textContent = "Clear history"; delete b.dataset.armed; }, 3000); }
+});
+load();
+</script>
+</body>
+</html>
