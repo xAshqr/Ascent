@@ -43,8 +43,13 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: def
 #dl::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); opacity: 0; }
 #dl.new::after { opacity: 1; }
 #dl.busy svg { animation: pulse .8s infinite alternate; }
-#toast { position: fixed; right: 12px; top: 6px; background: var(--ink); color: var(--bg); padding: 6px 10px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
-#toast.show { opacity: 1; }
+/* small pill that appears beside the button it's about, inside the toolbar */
+#toast { position: fixed; top: 43px; height: 30px; max-width: 46vw; display: flex; align-items: center; gap: 6px; padding: 0 10px;
+  background: var(--active); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.12);
+  font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transform: translateX(6px);
+  transition: opacity .18s, transform .18s; pointer-events: none; }
+#toast.show { opacity: 1; transform: none; }
+#toast.err { border-color: var(--accent); color: var(--accent); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -100,7 +105,17 @@ $("addr").addEventListener("keydown", e => {
 });
 
 let tt;
-function toast(msg) { $("toast").textContent = msg; $("toast").classList.add("show"); clearTimeout(tt); tt = setTimeout(() => $("toast").classList.remove("show"), 2200); }
+// Show a message right beside the button it relates to (downloads, bookmark), like Safari does.
+function toast(msg) {
+  const t = $("toast"), m = String(msg);
+  const anchor = /^Download/.test(m) ? $("dl") : /^Bookmark/.test(m) ? $("star") : $("star");
+  t.textContent = m;
+  t.classList.toggle("err", /fail|isn't|Nothing/i.test(m));
+  const r = anchor.getBoundingClientRect();
+  t.style.right = (window.innerWidth - r.left + 6) + "px";
+  t.classList.add("show");
+  clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), 2600);
+}
 
 listen("state", e => render(e.payload));
 listen("toast", e => toast(e.payload));
