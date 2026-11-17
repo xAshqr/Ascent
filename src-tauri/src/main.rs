@@ -53,6 +53,8 @@ struct Browser {
     tabs: Vec<Tab>,
     active: Option<u32>,
     next_id: u32,
+    /// Recently closed tabs, newest last, for Cmd+Shift+T
+    closed: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -647,7 +649,12 @@ fn close(app: &AppHandle, id: u32) {
         let Some(pos) = b.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        b.tabs.remove(pos);
+        let gone = b.tabs.remove(pos);
+        if !gone.url.is_empty() && !gone.url.contains("blocked.html") {
+            b.closed.push(gone.url);
+            let extra = b.closed.len().saturating_sub(25);
+            b.closed.drain(0..extra);
+        }
         if b.active == Some(id) {
             b.active = b.tabs.get(pos).or_else(|| b.tabs.last()).map(|t| t.id);
         }
@@ -975,6 +982,12 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .item(&item("back", "Back", "CmdOrCtrl+[")?)
         .item(&item("forward", "Forward", "CmdOrCtrl+]")?)
         .separator()
+        .item(&item(
+            "reopen_tab",
+            "Reopen Last Closed Tab",
+            "CmdOrCtrl+Shift+T",
+        )?)
+        .separator()
         .item(&item("show_library", "Show All History", "CmdOrCtrl+Y")?)
         .build()?;
     let bookmarks = SubmenuBuilder::new(app, "Bookmarks")
@@ -1041,6 +1054,17 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             let _ = open_tab(app, WebviewUrl::App("library.html".into()));
         }
         "show_downloads" => open_downloads_tab(app),
+        "reopen_tab" => {
+            let last = app.state::<AppState>().browser.lock().unwrap().closed.pop();
+            match last {
+                Some(u) => {
+                    let _ = open_tab(app, restore_target(&u));
+                }
+                None => {
+                    let _ = app.emit_to("ui", "toast", "No closed tabs to reopen");
+                }
+            }
+        }
         "next_tab" => cycle(app, 1),
         "print" => {
             if let Some(wv) = active_webview(app) {

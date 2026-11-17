@@ -31,6 +31,7 @@ Builds Ascent.app and copies it to Applications. Run this again after each updat
 | ⌥⌘L | Downloads |
 | ⌘1–9 | Jump to tab (⌘9 = last) |
 | ⌘P | Print |
+| ⌘⇧T | Reopen last closed tab |
 | ⌘⇧] / ⌘⇧[ | Next / previous tab |
 
 ## Where data lives
