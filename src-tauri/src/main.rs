@@ -620,7 +620,11 @@ fn refresh(app: &AppHandle) {
 
 // ---------- tabs ----------
 
-fn handle_new_window(app: &AppHandle, url: Url, workspace: Option<String>) -> NewWindowResponse {
+fn handle_new_window(
+    app: &AppHandle,
+    url: Url,
+    workspace: Option<String>,
+) -> NewWindowResponse<tauri::Wry> {
     // Sign-in popups ("Continue with Google") talk back to the page that opened them,
     // so they get a real popup window instead of a tab.
     if is_auth_popup(&url) {
@@ -1059,7 +1063,8 @@ fn open_app_page(app: &AppHandle, page: &str) {
     let existing = {
         let st = app.state::<AppState>();
         let b = st.browser.lock().unwrap();
-        b.visible().find(|t| t.url.contains(page)).map(|t| t.id)
+        let found = b.visible().find(|t| t.url.contains(page)).map(|t| t.id);
+        found
     };
     match existing {
         Some(id) => {

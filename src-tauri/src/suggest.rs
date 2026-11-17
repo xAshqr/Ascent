@@ -136,7 +136,7 @@ pub fn suggest(
     let pages = sorted(pages);
 
     let mut out: Vec<Suggestion> = Vec::new();
-    let mut push = |display: &str, a: &Agg, inline: bool, out: &mut Vec<Suggestion>| {
+    let push = |display: &str, a: &Agg, inline: bool, out: &mut Vec<Suggestion>| {
         if !out.iter().any(|s| s.url == a.url || s.display == display) {
             out.push(Suggestion {
                 url: a.url.clone(),
