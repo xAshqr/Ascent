@@ -211,6 +211,7 @@ function itemHtml(e, feeds, done, late) {
     <input type="checkbox" class="tick" data-uid="${esc(e.uid)}" ${done ? "checked" : ""} aria-label="Done: ${esc(e.title)}">
     <div>${title}<div class="meta">${late ? due.at.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }) + " · " : ""}${plan && !assess ? "Recommended · may come up in class" : time + (f.name ? " · " + esc(f.name) : "")}</div></div></div>`;
 }
+const OVERDUE_HOURS = 24; // how long a missed deadline stays in the Overdue strip
 function drawWeek() {
   const body = document.getElementById("weekBody");
   if (!CAL || !CAL.feeds.length) {
@@ -229,9 +230,9 @@ function drawWeek() {
   for (const e of CAL.events) { const k = dayKey(dueOf(e).at); (byDay[k] = byDay[k] || []).push(e); }
   const rank = e => isPlan(e) && !isAssess(e) ? 1 : 0;
   for (const k in byDay) byDay[k].sort((a, b) => rank(a) - rank(b) || dueOf(a).at - dueOf(b).at);
-  // overdue: past 14 days, not ticked off (only on the current week)
+  // overdue: due in the last OVERDUE_HOURS, not ticked off (only on the current week)
   const now = new Date();
-  const late = weekOffset !== 0 ? [] : CAL.events.filter(e => { const d = dueOf(e).at; return d < now && now - d < 14 * DAY && !done.has(e.uid) && !e.completed && dayKey(d) < dayKey(start) && !e.uid.startsWith("sheet:"); })
+  const late = weekOffset !== 0 ? [] : CAL.events.filter(e => { const d = dueOf(e).at; return d < now && now - d < OVERDUE_HOURS * 3600e3 && !done.has(e.uid) && !e.completed && dayKey(d) < dayKey(start) && !e.uid.startsWith("sheet:"); })
     .sort((a, b) => dueOf(a).at - dueOf(b).at);
   body.innerHTML = (late.length ? `<div class="overdue"><b>Overdue</b>${late.map(e => `<span style="min-width:220px;flex:1">${itemHtml(e, feeds, false, true)}</span>`).join("")}</div>` : "") +
     `<div class="week">${days.map(d => {
