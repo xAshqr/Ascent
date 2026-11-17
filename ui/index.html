@@ -55,6 +55,9 @@ body.vertical #bar { top: 0; }
 .tab .dot { display: none; }
 .tab.loading .dot { display: block; }
 @keyframes pulse { to { opacity: .2; } }
+.tab.priv { background: #2a2f3d; color: #c9cede; }
+.tab.priv.on { background: #353b4c; color: #fff; }
+.tab .pv { flex: none; font-size: 10px; font-weight: 600; padding: 0 5px; border-radius: 4px; background: #5b5fc7; color: #fff; }
 .tab .x { flex: none; width: 20px; height: 20px; border-radius: 4px; color: var(--muted); opacity: .7; }
 .tab .x:hover { background: var(--line); color: var(--ink); opacity: 1; }
 .plus { flex: none; width: 28px; height: 28px; border-radius: 6px; font-size: 18px; color: var(--muted); margin-bottom: 2px; }
@@ -185,8 +188,8 @@ function iconHtml(url, title) {
 
 function tabHtml(t, s) {
   const inSplit = s.split && s.split.includes(t.id);
-  return `<div class="tab ${t.id === s.active ? "on" : ""} ${t.loading ? "loading" : ""}" role="tab" aria-selected="${t.id === s.active}" data-id="${t.id}" title="${esc(t.title)}\n${esc(t.url)}">
-    <span class="dot"></span>${iconHtml(t.url, t.title)}${inSplit ? '<span class="sp" title="In split view">◫</span>' : ""}<span class="t">${esc(t.title)}</span>
+  return `<div class="tab ${t.id === s.active ? "on" : ""} ${t.loading ? "loading" : ""} ${t.private ? "priv" : ""}" role="tab" aria-selected="${t.id === s.active}" data-id="${t.id}" title="${esc(t.title)}\n${esc(t.url)}">
+    <span class="dot"></span>${iconHtml(t.url, t.title)}${inSplit ? '<span class="sp" title="In split view">◫</span>' : ""}${t.private ? '<span class="pv" title="Private tab: nothing is saved">Private</span>' : ""}<span class="t">${esc(t.title)}</span>
     <button class="x" data-close="${t.id}" aria-label="Close tab">✕</button></div>`;
 }
 

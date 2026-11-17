@@ -22,6 +22,7 @@ Builds Ascent.app and copies it to Applications. Run this again after each updat
 | Keys | Action |
 | --- | --- |
 | ⌘T | New tab |
+| ⇧⌘N | New private tab (no history, cookies kept in that tab only) |
 | ⌘W | Close tab |
 | ⌘L | Address bar |
 | ⌘R | Reload |
@@ -31,6 +32,7 @@ Builds Ascent.app and copies it to Applications. Run this again after each updat
 | ⌥⌘L | Downloads |
 | ⌘1–9 | Jump to tab (⌘9 = last) |
 | ⌘P | Print |
+| ⌘F / ⌘G / ⇧⌘G | Find in page, next, previous |
 | ⌘⇧T | Reopen last closed tab |
 | ⌥⌘S | Split view with the previous tab |
 | ⌥⌘V | Vertical tabs on/off |

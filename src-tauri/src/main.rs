@@ -51,6 +51,8 @@ const SHARP_CANVAS_JS: &str = r#"(function () {
   getter("outerWidth", function (v) { return Math.max(v || 0, window.innerWidth); });
   getter("outerHeight", function (v) { return Math.max(v || 0, window.innerHeight); });
 })();"#;
+/// The find bar (Cmd+F), run inside the current tab.
+const FIND_JS: &str = include_str!("../../ui/find.js");
 const PANEL_URL: &str = "https://claude.ai/new";
 const MAX_HISTORY: usize = 3000;
 /// Where Ascent's own pages are served from.
@@ -79,6 +81,8 @@ struct Tab {
     title: String,
     loading: bool,
     workspace: String,
+    /// Private tab: nothing saved (cookies, history, session, Study resources)
+    private: bool,
 }
 
 struct Browser {
@@ -395,6 +399,7 @@ fn short_title(url: &str) -> String {
         _ if url.contains("tests.html") => "Phase 1 tests".into(),
         _ if url.contains("calendars.html") => "Calendars".into(),
         _ if url.contains("study.html") => "Study".into(),
+        _ if url.contains("private.html") => "Private tab".into(),
         _ => "New tab".into(),
     }
 }
@@ -556,7 +561,11 @@ fn persist_session(app: &AppHandle) {
     let st = app.state::<AppState>();
     let (urls, wss, active, ws) = {
         let b = st.browser.lock().unwrap();
-        let kept: Vec<&Tab> = b.tabs.iter().filter(|t| !t.url.is_empty()).collect();
+        let kept: Vec<&Tab> = b
+            .tabs
+            .iter()
+            .filter(|t| !t.url.is_empty() && !t.private)
+            .collect();
         let urls: Vec<String> = kept.iter().map(|t| t.url.clone()).collect();
         let wss: Vec<String> = kept.iter().map(|t| t.workspace.clone()).collect();
         let active = kept
@@ -1073,6 +1082,22 @@ fn refresh(app: &AppHandle) {
 
 // ---------- tabs ----------
 
+fn handle_new_window_from(
+    app: &AppHandle,
+    url: Url,
+    workspace: Option<String>,
+    private: bool,
+) -> NewWindowResponse<tauri::Wry> {
+    if !private || is_auth_popup(&url) {
+        return handle_new_window(app, url, workspace);
+    }
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = open_tab_with(&h, WebviewUrl::External(url), workspace, true);
+    });
+    NewWindowResponse::Deny
+}
+
 fn handle_new_window(
     app: &AppHandle,
     url: Url,
@@ -1101,6 +1126,26 @@ fn open_tab_in(
     target: WebviewUrl,
     workspace: Option<String>,
 ) -> Result<u32, String> {
+    open_tab_with(app, target, workspace, false)
+}
+
+fn tab_is_private(app: &AppHandle, id: u32) -> bool {
+    app.state::<AppState>()
+        .browser
+        .lock()
+        .unwrap()
+        .tabs
+        .iter()
+        .any(|t| t.id == id && t.private)
+}
+
+/// Opens a tab; a private one keeps its cookies and sign-ins in memory only and leaves no history.
+fn open_tab_with(
+    app: &AppHandle,
+    target: WebviewUrl,
+    workspace: Option<String>,
+    private: bool,
+) -> Result<u32, String> {
     let initial_url = match &target {
         WebviewUrl::External(u) => u.to_string(),
         WebviewUrl::App(p) => p.to_string_lossy().to_string(),
@@ -1118,6 +1163,7 @@ fn open_tab_in(
             url: initial_url,
             loading: true,
             workspace: ws,
+            private,
         });
         id
     };
@@ -1126,6 +1172,7 @@ fn open_tab_in(
     let new_window_app = app.clone();
     let nav_app = app.clone();
     let builder = WebviewBuilder::new(label(id), target)
+        .incognito(private)
         .initialization_script(SHARP_CANVAS_JS)
         // Phishing, malware and Study-focus check before every page loads
         .on_navigation(move |url| {
@@ -1154,7 +1201,7 @@ fn open_tab_in(
                 .iter()
                 .find(|t| t.id == id)
                 .map(|t| t.workspace.clone());
-            handle_new_window(&new_window_app, url, ws)
+            handle_new_window_from(&new_window_app, url, ws, private)
         })
         // Show the page's own title on its tab, like Safari and Chrome
         .on_document_title_changed(move |wv, title| {
@@ -1182,7 +1229,9 @@ fn open_tab_in(
                     e.title = title.clone();
                 }
             }
-            study_title(&app, &url, &title);
+            if !tab_is_private(&app, id) {
+                study_title(&app, &url, &title);
+            }
             emit_state(&app);
         })
         .on_page_load(move |wv, payload| {
@@ -1202,7 +1251,10 @@ fn open_tab_in(
                 }
             }
             ensure_icon(&app, &url);
-            if finished && (url.starts_with("http://") || url.starts_with("https://")) {
+            if finished
+                && (url.starts_with("http://") || url.starts_with("https://"))
+                && !tab_is_private(&app, id)
+            {
                 let st = app.state::<AppState>();
                 let title = st
                     .browser
@@ -1371,7 +1423,9 @@ fn close(app: &AppHandle, id: u32) {
         };
         let gone = b.tabs.remove(pos);
         if !gone.url.is_empty() && !gone.url.contains("blocked.html") {
-            b.closed.push((gone.url.clone(), gone.workspace.clone()));
+            if !gone.private {
+                b.closed.push((gone.url.clone(), gone.workspace.clone()));
+            }
             let extra = b.closed.len().saturating_sub(25);
             b.closed.drain(0..extra);
         }
@@ -2577,6 +2631,11 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("new_tab", "New Tab", "CmdOrCtrl+T")?)
+        .item(&item(
+            "new_private",
+            "New Private Tab",
+            "Shift+CmdOrCtrl+N",
+        )?)
         .item(&item("open_location", "Open Location…", "CmdOrCtrl+L")?)
         .separator()
         .item(&item("close_tab", "Close Tab", "CmdOrCtrl+W")?)
@@ -2591,6 +2650,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .copy()
         .paste()
         .select_all()
+        .separator()
+        .item(&item("find", "Find…", "CmdOrCtrl+F")?)
+        .item(&item("find_next", "Find Next", "CmdOrCtrl+G")?)
+        .item(&item("find_prev", "Find Previous", "Shift+CmdOrCtrl+G")?)
         .build()?;
     let mut accent_menu = SubmenuBuilder::new(app, "Accent Colour");
     for (id, name, _) in ACCENTS {
@@ -2709,6 +2772,10 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
                 focus_address(app);
             }
             "open_location" => focus_address(app),
+            "new_private" => {
+                let _ = open_tab_with(app, WebviewUrl::App("private.html".into()), None, true);
+                focus_address(app);
+            }
             "close_tab" => {
                 // read the id first so the lock is released before closing
                 let active = app.state::<AppState>().browser.lock().unwrap().active;
@@ -2734,6 +2801,19 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             "show_library" | "show_bookmarks" => open_app_page(app, "library.html"),
             "show_downloads" => open_app_page(app, "downloads.html"),
             "open_study" => open_app_page(app, "study.html"),
+            // Find in page: a small find bar inside the page itself (ui/find.js). Sites with their
+            // own Cmd+F (Google Docs, Sheets) handle the key first and keep theirs.
+            "find" | "find_next" | "find_prev" => {
+                if let Some(wv) = active_webview(app) {
+                    let _ = wv.set_focus();
+                    let js = match id.as_str() {
+                        "find" => FIND_JS.to_string(),
+                        "find_next" => format!("window.__ascentFind ? window.__ascentFind.next(1) : (function(){{{FIND_JS}}})()"),
+                        _ => format!("window.__ascentFind ? window.__ascentFind.next(-1) : (function(){{{FIND_JS}}})()"),
+                    };
+                    let _ = wv.eval(js);
+                }
+            }
             "save_study" => {
                 let msg = save_page_to_study(app);
                 let _ = app.emit_to("ui", "toast", msg);
