@@ -14,3 +14,5 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 # small HTTP client for downloading the phishing/malware lists
 ureq = "2"
+# encoding site icons as data: URIs
+base64 = "0.22"

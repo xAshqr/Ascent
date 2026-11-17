@@ -49,6 +49,11 @@ body.vertical #bar { top: 0; }
 .tab .dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); opacity: 0; }
 .tab.loading .dot { opacity: 1; animation: pulse 1s infinite alternate; }
 .tab .sp { flex: none; font-size: 11px; color: var(--accent); }
+.tab .fav { flex: none; width: 16px; height: 16px; border-radius: 3px; object-fit: contain; }
+.tab .mono { flex: none; width: 16px; height: 16px; border-radius: 4px; display: grid; place-items: center; font-size: 10px; font-weight: 700; color: #fff; text-transform: uppercase; }
+.tab.loading .fav, .tab.loading .mono { display: none; }
+.tab .dot { display: none; }
+.tab.loading .dot { display: block; }
 @keyframes pulse { to { opacity: .2; } }
 .tab .x { flex: none; width: 20px; height: 20px; border-radius: 4px; color: var(--muted); opacity: .7; }
 .tab .x:hover { background: var(--line); color: var(--ink); opacity: 1; }
@@ -91,6 +96,8 @@ body.vertical #bar { top: 0; }
 /* ---- sidebar rail (right edge): pinned sites ---- */
 #rail { position: fixed; display: none; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; border-left: 1px solid var(--line); background: var(--bg); }
 #rail .pin { position: relative; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: #fff; font: 600 13px var(--body); text-transform: uppercase; }
+#rail .pin.has-icon { background: var(--active) !important; border: 1px solid var(--line); }
+#rail .pin img { width: 18px; height: 18px; object-fit: contain; border-radius: 3px; }
 #rail .pin.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
 #rail .pin .rm { position: absolute; top: -5px; right: -5px; width: 15px; height: 15px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 9px; line-height: 15px; display: none; }
 #rail .pin:hover .rm { display: block; }
@@ -164,10 +171,22 @@ const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 let state = { tabs: [], active: null, bookmarked: false, workspace: "study", split: null, prefs: {}, geometry: null };
 
+// a site's icon, or a coloured letter until one is found
+const HUES = [4, 28, 150, 200, 222, 262, 320, 175];
+function hostOf(u) { try { const x = new URL(u); return /^https?:$/.test(x.protocol) && x.hostname !== "tauri.localhost" ? x.hostname : ""; } catch { return ""; } }
+function hueFor(text) { let h = 0; for (const c of text) h = (h * 31 + c.charCodeAt(0)) >>> 0; return HUES[h % HUES.length]; }
+function iconHtml(url, title) {
+  const host = hostOf(url), icon = host && (state.icons || {})[host];
+  if (icon) return `<img class="fav" src="${esc(icon)}" alt="">`;
+  if (!host) return `<span class="mono" style="background:var(--muted)">✦</span>`;
+  const letter = host.replace(/^(www|m|app|my)\./, "")[0] || "?";
+  return `<span class="mono" style="background:hsl(${hueFor(host)} 45% 42%)">${esc(letter)}</span>`;
+}
+
 function tabHtml(t, s) {
   const inSplit = s.split && s.split.includes(t.id);
-  return `<div class="tab ${t.id === s.active ? "on" : ""} ${t.loading ? "loading" : ""}" role="tab" aria-selected="${t.id === s.active}" data-id="${t.id}" title="${esc(t.url)}">
-    <span class="dot"></span>${inSplit ? '<span class="sp" title="In split view">◫</span>' : ""}<span class="t">${esc(t.title)}</span>
+  return `<div class="tab ${t.id === s.active ? "on" : ""} ${t.loading ? "loading" : ""}" role="tab" aria-selected="${t.id === s.active}" data-id="${t.id}" title="${esc(t.title)}\n${esc(t.url)}">
+    <span class="dot"></span>${iconHtml(t.url, t.title)}${inSplit ? '<span class="sp" title="In split view">◫</span>' : ""}<span class="t">${esc(t.title)}</span>
     <button class="x" data-close="${t.id}" aria-label="Close tab">✕</button></div>`;
 }
 
@@ -215,9 +234,10 @@ function render(s) {
   if (g && g.rail) {
     Object.assign(rail.style, { display: "flex", left: g.rail.x + "px", top: g.rail.y + "px", width: g.rail.w + "px", height: g.rail.h + "px" });
     $("pins").innerHTML = (p.panels || []).map(it => {
-      let h = 0; for (const c of it.title || it.url) h = (h * 31 + c.charCodeAt(0)) >>> 0;
       const on = p.panel_open && p.panel_url === it.url;
-      return `<button class="pin ${on ? "on" : ""}" data-pin="${esc(it.url)}" title="${esc(it.title)}. Click: side panel · Double-click: new tab" style="background:hsl(${[4, 28, 150, 200, 222, 262, 320, 175][h % 8]} 45% 42%)">${esc((it.title || "?").replace(/^www\./, "")[0])}<span class="rm" data-rm="${esc(it.url)}" title="Remove from sidebar">✕</span></button>`;
+      const host = hostOf(it.url), icon = host && (s.icons || {})[host];
+      const face = icon ? `<img src="${esc(icon)}" alt="">` : esc((it.title || host || "?").replace(/^www\./, "")[0]);
+      return `<button class="pin ${on ? "on" : ""} ${icon ? "has-icon" : ""}" data-pin="${esc(it.url)}" title="${esc(it.title)}. Click: side panel · Double-click: new tab" style="background:hsl(${hueFor(host || it.title)} 45% 42%)">${face}<span class="rm" data-rm="${esc(it.url)}" title="Remove from sidebar">✕</span></button>`;
     }).join("");
   } else rail.style.display = "none";
 
@@ -523,6 +543,7 @@ listen("downloads", e => {
 $("dl").onclick = () => { $("dl").classList.remove("new"); invoke("show_downloads"); };
 
 listen("state", e => render(e.payload));
+listen("icon", e => { state.icons = Object.assign({}, state.icons, { [e.payload.host]: e.payload.icon }); render(state); });
 listen("toast", e => toast(e.payload));
 listen("focus-address", () => { addr.focus(); addr.select(); });
 invoke("get_state").then(render);

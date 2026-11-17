@@ -111,10 +111,14 @@ q.focus();
 
 // a stable colour per site for its letter tile
 const HUES = [4, 28, 150, 200, 222, 262, 320, 175];
+let ICONS = {};
 function tile(url, name) {
   let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   const letter = (name.replace(/^(www|m|app|my)\./, "")[0] || "?");
-  return `<a class="tile" href="${esc(url)}" title="${esc(url)}"><span class="mono" style="background:hsl(${HUES[h % HUES.length]} 45% 42%)">${esc(letter)}</span><span>${esc(name)}</span></a>`;
+  const icon = ICONS[host(url)] || ICONS["www." + host(url)];
+  const face = icon ? `<span class="mono" style="background:var(--surface);border:1px solid var(--line)"><img src="${esc(icon)}" alt="" style="width:18px;height:18px;object-fit:contain"></span>`
+    : `<span class="mono" style="background:hsl(${HUES[h % HUES.length]} 45% 42%)">${esc(letter)}</span>`;
+  return `<a class="tile" href="${esc(url)}" title="${esc(url)}">${face}<span>${esc(name)}</span></a>`;
 }
 const host = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
 function ago(ms) {
@@ -124,6 +128,7 @@ function ago(ms) {
 
 async function load() {
   const d = await invoke("home_data");
+  ICONS = d.icons || {};
   if (d.accent) document.documentElement.style.setProperty("--accent", d.accent);
   document.getElementById("wsName").textContent = d.workspace === "life" ? "Life" : "Study";
   document.getElementById("wsNote").textContent = d.workspace === "life" ? "Anything goes here." : d.focusBlock ? "Distracting sites are blocked here." : "Distraction blocking is off.";

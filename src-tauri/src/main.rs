@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod favicon;
 mod geometry;
 mod protection;
 mod suggest;
@@ -253,6 +254,10 @@ struct AppState {
     protection: Mutex<Protection>,
     /// Sites the user chose to open anyway this session
     allowed: Mutex<HashSet<String>>,
+    /// Site icons as data: URIs, by host
+    icons: Mutex<HashMap<String, String>>,
+    icons_pending: Mutex<HashSet<String>>,
+    icons_path: PathBuf,
 }
 
 #[derive(Clone, Serialize)]
@@ -264,6 +269,8 @@ struct Snapshot {
     split: Option<(u32, u32)>,
     prefs: Prefs,
     geometry: geometry::Geometry,
+    /// Icons (data: URIs) for the sites in open tabs and the sidebar, by host
+    icons: HashMap<String, String>,
 }
 
 fn now_ms() -> u64 {
@@ -417,7 +424,22 @@ fn snapshot(app: &AppHandle) -> Snapshot {
         .unwrap_or_default();
     let s = st.store.lock().unwrap();
     let bookmarked = !active_url.is_empty() && s.bookmarks.iter().any(|e| e.url == active_url);
+    let wanted: HashSet<String> = b
+        .tabs
+        .iter()
+        .map(|t| t.url.as_str())
+        .chain(s.prefs.panels.iter().map(|p| p.url.as_str()))
+        .filter_map(host_of)
+        .collect();
+    let icons = {
+        let all = st.icons.lock().unwrap();
+        wanted
+            .into_iter()
+            .filter_map(|h| all.get(&h).map(|v| (h, v.clone())))
+            .collect()
+    };
     Snapshot {
+        icons,
         tabs: b.tabs.clone(),
         active: b.active,
         bookmarked,
@@ -488,6 +510,99 @@ fn restore_target(u: &str) -> WebviewUrl {
         return WebviewUrl::App(u.into());
     }
     WebviewUrl::App(START_PAGE.into())
+}
+
+// ---------- site icons ----------
+
+/// "https://www.pinterest.com/x" -> "www.pinterest.com" (websites only)
+fn host_of(url: &str) -> Option<String> {
+    let u = Url::parse(url).ok()?;
+    if u.scheme() != "http" && u.scheme() != "https" {
+        return None;
+    }
+    u.host_str()
+        .filter(|h| *h != "tauri.localhost")
+        .map(|h| h.to_string())
+}
+
+fn fetch_bytes(url: &str, cap: u64) -> Option<(Vec<u8>, String)> {
+    use std::io::Read;
+    let resp = ureq::get(url)
+        .timeout(Duration::from_secs(8))
+        .set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15")
+        .call()
+        .ok()?;
+    let final_url = resp.get_url().to_string();
+    let mut buf = Vec::new();
+    resp.into_reader().take(cap).read_to_end(&mut buf).ok()?;
+    Some((buf, final_url))
+}
+
+/// Tries /favicon.ico, then the <link rel="icon"> on the site's front page.
+fn fetch_icon(host: &str) -> Option<String> {
+    use base64::Engine;
+    let to_uri = |bytes: &[u8]| {
+        favicon::sniff(bytes).map(|mime| {
+            format!(
+                "data:{mime};base64,{}",
+                base64::engine::general_purpose::STANDARD.encode(bytes)
+            )
+        })
+    };
+    let origin = format!("https://{host}");
+    if let Some((bytes, _)) = fetch_bytes(&format!("{origin}/favicon.ico"), 150_000) {
+        if bytes.len() > 40 {
+            if let Some(uri) = to_uri(&bytes) {
+                return Some(uri);
+            }
+        }
+    }
+    let (html, page_url) = fetch_bytes(&format!("{origin}/"), 400_000)?;
+    let href = favicon::find_icon_href(&String::from_utf8_lossy(&html))?;
+    let icon_url = Url::parse(&page_url).ok()?.join(&href).ok()?;
+    if icon_url.scheme() == "data" {
+        return Some(icon_url.to_string());
+    }
+    let (bytes, _) = fetch_bytes(icon_url.as_str(), 150_000)?;
+    to_uri(&bytes)
+}
+
+/// Fetches a site's icon in the background the first time it's seen.
+fn ensure_icon(app: &AppHandle, url: &str) {
+    let Some(host) = host_of(url) else {
+        return;
+    };
+    let st = app.state::<AppState>();
+    if st.icons.lock().unwrap().contains_key(&host)
+        || !st.icons_pending.lock().unwrap().insert(host.clone())
+    {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let icon = fetch_icon(&host);
+        let st = app.state::<AppState>();
+        st.icons_pending.lock().unwrap().remove(&host);
+        let Some(uri) = icon else {
+            return;
+        };
+        let json = {
+            let mut icons = st.icons.lock().unwrap();
+            icons.insert(host.clone(), uri.clone());
+            // keep the cache file a sensible size
+            if icons.len() > 600 {
+                let drop: Vec<String> = icons.keys().take(icons.len() - 600).cloned().collect();
+                for k in drop {
+                    icons.remove(&k);
+                }
+            }
+            serde_json::to_string(&*icons).ok()
+        };
+        if let Some(j) = json {
+            let _ = fs::write(&st.icons_path, j);
+        }
+        let _ = app.emit("icon", serde_json::json!({ "host": host, "icon": uri }));
+    });
 }
 
 // ---------- appearance ----------
@@ -777,6 +892,34 @@ fn open_tab_in(
                 .map(|t| t.workspace.clone());
             handle_new_window(&new_window_app, url, ws)
         })
+        // Show the page's own title on its tab, like Safari and Chrome
+        .on_document_title_changed(move |wv, title| {
+            let title = title.trim().to_string();
+            if title.is_empty() {
+                return;
+            }
+            let app = wv.app_handle().clone();
+            let url = {
+                let st = app.state::<AppState>();
+                let mut b = st.browser.lock().unwrap();
+                match b.tabs.iter_mut().find(|t| t.id == id) {
+                    Some(t) => {
+                        t.title = title.clone();
+                        t.url.clone()
+                    }
+                    None => return,
+                }
+            };
+            {
+                // give the matching history entry the real title too
+                let st = app.state::<AppState>();
+                let mut s = st.store.lock().unwrap();
+                if let Some(e) = s.history.iter_mut().rev().take(5).find(|e| e.url == url) {
+                    e.title = title;
+                }
+            }
+            emit_state(&app);
+        })
         .on_page_load(move |wv, payload| {
             let app = wv.app_handle().clone();
             let url = payload.url().to_string();
@@ -785,18 +928,31 @@ fn open_tab_in(
                 let st = app.state::<AppState>();
                 let mut b = st.browser.lock().unwrap();
                 if let Some(t) = b.tabs.iter_mut().find(|t| t.id == id) {
+                    // a new address shows its host until the page's real title arrives
+                    if t.url != url || t.title.is_empty() {
+                        t.title = short_title(&url);
+                    }
                     t.url = url.clone();
-                    t.title = short_title(&url);
                     t.loading = !finished;
                 }
             }
+            ensure_icon(&app, &url);
             if finished && (url.starts_with("http://") || url.starts_with("https://")) {
                 let st = app.state::<AppState>();
+                let title = st
+                    .browser
+                    .lock()
+                    .unwrap()
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.title.clone())
+                    .unwrap_or_else(|| short_title(&url));
                 {
                     let mut s = st.store.lock().unwrap();
                     s.history.push(Entry {
                         url: url.clone(),
-                        title: short_title(&url),
+                        title,
                         at: now_ms(),
                     });
                     let extra = s.history.len().saturating_sub(MAX_HISTORY);
@@ -1646,7 +1802,17 @@ fn home_data(app: AppHandle) -> serde_json::Value {
         .map(|x| serde_json::json!({ "url": x.url, "display": x.display }))
         .collect();
     let bookmarks: Vec<&Entry> = s.bookmarks.iter().rev().take(12).collect();
+    let icons: HashMap<String, String> = {
+        let all = st.icons.lock().unwrap();
+        top.iter()
+            .filter_map(|t| t["url"].as_str())
+            .chain(bookmarks.iter().map(|b| b.url.as_str()))
+            .filter_map(host_of)
+            .filter_map(|h| all.get(&h).map(|v| (h, v.clone())))
+            .collect()
+    };
     serde_json::json!({
+        "icons": icons,
         "top": top,
         "bookmarks": bookmarks,
         "protection": protection,
@@ -2069,6 +2235,7 @@ fn main() {
             let handle = app.handle().clone();
 
             let store_path = handle.path().app_data_dir()?.join("store.json");
+            let icons_path = handle.path().app_data_dir()?.join("icons.json");
             let store: Store = fs::read_to_string(&store_path)
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
@@ -2091,6 +2258,14 @@ fn main() {
                     ..Default::default()
                 }),
                 allowed: Mutex::new(HashSet::new()),
+                icons: Mutex::new(
+                    fs::read_to_string(&icons_path)
+                        .ok()
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default(),
+                ),
+                icons_pending: Mutex::new(HashSet::new()),
+                icons_path,
             });
             {
                 // a space deleted last time falls back to its Study/Life parent
