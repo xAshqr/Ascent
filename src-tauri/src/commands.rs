@@ -11,11 +11,16 @@ pub fn get_state(app: AppHandle) -> Snapshot {
 
 #[tauri::command]
 pub fn new_tab(app: AppHandle, url: Option<String>) -> Result<(), String> {
+    let blank = url.as_deref().and_then(to_url).is_none();
     let target = match url.as_deref().and_then(to_url) {
         Some(u) => WebviewUrl::External(u),
         None => WebviewUrl::App(START_PAGE.into()),
     };
-    open_tab(&app, target).map(|_| ())
+    open_tab(&app, target)?;
+    if blank {
+        focus_address(&app);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -332,6 +337,7 @@ pub fn ui_action(app: AppHandle, action: String) {
     match action.as_str() {
         "study" | "life" => switch_workspace(&app, &action),
         "split" => toggle_split(&app),
+        "address" => focus_address(&app),
         "panel" => toggle_panel(&app),
         "rail" => {
             update_prefs(&app, |p| p.rail = !p.rail);
