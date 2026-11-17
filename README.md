@@ -23,6 +23,9 @@ The first run compiles everything and takes a few minutes. Later runs are fast.
 | ⌘[ / ⌘] | Back / forward |
 | ⌘D | Bookmark page |
 | ⌘Y | History and bookmarks |
+| ⌥⌘L | Downloads |
+| ⌘1–9 | Jump to tab (⌘9 = last) |
+| ⌘P | Print |
 | ⌘⇧] / ⌘⇧[ | Next / previous tab |
 
 ## Where data lives

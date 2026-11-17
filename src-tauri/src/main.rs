@@ -51,18 +51,28 @@ struct Entry {
     at: u64,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+struct Download {
+    name: String,
+    path: String,
+    url: String,
+    at: u64,
+    /// "downloading", "done" or "failed"
+    state: String,
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Store {
     bookmarks: Vec<Entry>,
     history: Vec<Entry>,
+    #[serde(default)]
+    downloads: Vec<Download>,
 }
 
 struct AppState {
     browser: Mutex<Browser>,
     store: Mutex<Store>,
     store_path: PathBuf,
-    /// Where each download was sent, by URL (macOS doesn't report the path when it finishes)
-    downloads: Mutex<std::collections::HashMap<String, PathBuf>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -92,6 +102,7 @@ fn short_title(url: &str) -> String {
             .trim_start_matches("www.")
             .to_string(),
         Ok(u) if u.path().ends_with("library.html") => "Library".into(),
+        Ok(u) if u.path().ends_with("downloads.html") => "Downloads".into(),
         _ => "New tab".into(),
     }
 }
@@ -299,12 +310,27 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
                         .unwrap_or_else(|| "download".into());
                     *destination = unique_path(&dir, &name);
                     println!("[download] {} -> {}", url, destination.display());
-                    wv.app_handle()
-                        .state::<AppState>()
-                        .downloads
-                        .lock()
-                        .unwrap()
-                        .insert(url.to_string(), destination.clone());
+                    let app = wv.app_handle();
+                    let st = app.state::<AppState>();
+                    {
+                        let mut s = st.store.lock().unwrap();
+                        s.downloads.push(Download {
+                            name: destination
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default(),
+                            path: destination.to_string_lossy().to_string(),
+                            url: url.to_string(),
+                            at: now_ms(),
+                            state: "downloading".into(),
+                        });
+                        let extra = s.downloads.len().saturating_sub(200);
+                        if extra > 0 {
+                            s.downloads.drain(0..extra);
+                        }
+                    }
+                    save_store(&st);
+                    let _ = app.emit("downloads", "started");
                 }
                 true
             }
@@ -312,13 +338,29 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
                 url, path, success, ..
             } => {
                 println!("[download] finished success={success} path={path:?} url={url}");
-                let planned = wv
-                    .app_handle()
-                    .state::<AppState>()
-                    .downloads
-                    .lock()
-                    .unwrap()
-                    .remove(&url.to_string());
+                let app = wv.app_handle();
+                let st = app.state::<AppState>();
+                let planned = {
+                    let mut s = st.store.lock().unwrap();
+                    let u = url.to_string();
+                    match s
+                        .downloads
+                        .iter_mut()
+                        .rev()
+                        .find(|d| d.url == u && d.state == "downloading")
+                    {
+                        Some(d) => {
+                            d.state = if success { "done" } else { "failed" }.into();
+                            if let Some(p) = &path {
+                                d.path = p.to_string_lossy().to_string();
+                            }
+                            Some(PathBuf::from(&d.path))
+                        }
+                        None => None,
+                    }
+                };
+                save_store(&st);
+                let _ = app.emit("downloads", if success { "done" } else { "failed" });
                 let msg = match (success, path.or(planned)) {
                     (true, Some(p)) => format!(
                         "Downloaded {}",
@@ -530,6 +572,98 @@ fn clear_history(app: AppHandle) {
     save_store(&st);
 }
 
+#[tauri::command]
+fn get_downloads(app: AppHandle) -> Vec<Download> {
+    let st = app.state::<AppState>();
+    let s = st.store.lock().unwrap();
+    s.downloads
+        .iter()
+        .rev()
+        .map(|d| {
+            let mut d = d.clone();
+            if d.state == "done" && !std::path::Path::new(&d.path).exists() {
+                d.state = "missing".into();
+            }
+            d
+        })
+        .collect()
+}
+
+/// Opens a downloaded file, or shows it in Finder / Explorer. Only paths Ascent downloaded.
+#[tauri::command]
+fn open_download(app: AppHandle, path: String, reveal: bool) -> Result<(), String> {
+    let known = app
+        .state::<AppState>()
+        .store
+        .lock()
+        .unwrap()
+        .downloads
+        .iter()
+        .any(|d| d.path == path);
+    if !known {
+        return Err("Not a file Ascent downloaded".into());
+    }
+    #[cfg(target_os = "macos")]
+    let result = if reveal {
+        std::process::Command::new("open")
+            .arg("-R")
+            .arg(&path)
+            .spawn()
+    } else {
+        std::process::Command::new("open").arg(&path).spawn()
+    };
+    #[cfg(target_os = "windows")]
+    let result = if reveal {
+        std::process::Command::new("explorer")
+            .arg(format!("/select,{path}"))
+            .spawn()
+    } else {
+        std::process::Command::new("explorer").arg(&path).spawn()
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let result = std::process::Command::new("xdg-open").arg(&path).spawn();
+    result.map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn clear_downloads(app: AppHandle) {
+    let st = app.state::<AppState>();
+    st.store
+        .lock()
+        .unwrap()
+        .downloads
+        .retain(|d| d.state == "downloading");
+    save_store(&st);
+}
+
+#[tauri::command]
+fn show_downloads(app: AppHandle) {
+    open_downloads_tab(&app);
+}
+
+/// Focuses an open Downloads tab, or opens one.
+fn open_downloads_tab(app: &AppHandle) {
+    let existing = {
+        let st = app.state::<AppState>();
+        let b = st.browser.lock().unwrap();
+        b.tabs
+            .iter()
+            .find(|t| t.url.ends_with("downloads.html"))
+            .map(|t| t.id)
+    };
+    match existing {
+        Some(id) => {
+            activate(app, id);
+            if let Some(wv) = app.get_webview(&label(id)) {
+                let _ = wv.eval("location.reload()");
+            }
+        }
+        None => {
+            let _ = open_tab(app, WebviewUrl::App("downloads.html".into()));
+        }
+    }
+}
+
 // ---------- menu (Safari-style shortcuts that work even when a website has focus) ----------
 
 fn build_menu(app: &AppHandle) -> tauri::Result<()> {
@@ -567,6 +701,11 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("reload", "Reload Page", "CmdOrCtrl+R")?)
+        .item(&item(
+            "show_downloads",
+            "Show Downloads",
+            "Alt+CmdOrCtrl+L",
+        )?)
         .build()?;
     let history = SubmenuBuilder::new(app, "History")
         .item(&item("back", "Back", "CmdOrCtrl+[")?)
@@ -637,6 +776,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         "show_library" | "show_bookmarks" => {
             let _ = open_tab(app, WebviewUrl::App("library.html".into()));
         }
+        "show_downloads" => open_downloads_tab(app),
         "next_tab" => cycle(app, 1),
         "print" => {
             if let Some(wv) = active_webview(app) {
@@ -683,7 +823,6 @@ fn main() {
                 browser: Mutex::new(Browser::default()),
                 store: Mutex::new(store),
                 store_path,
-                downloads: Mutex::new(Default::default()),
             });
 
             build_menu(&handle)?;
@@ -723,7 +862,11 @@ fn main() {
             toggle_bookmark,
             get_library,
             remove_bookmark,
-            clear_history
+            clear_history,
+            get_downloads,
+            open_download,
+            clear_downloads,
+            show_downloads
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");

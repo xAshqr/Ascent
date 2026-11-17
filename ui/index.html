@@ -39,6 +39,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: def
 #addr { flex: 1; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 0 12px; font: 13px var(--body); user-select: text; -webkit-user-select: text; }
 #addr:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--active); }
 #star.on { color: var(--accent); }
+#dl { position: relative; }
+#dl::after { content: ""; position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); opacity: 0; }
+#dl.new::after { opacity: 1; }
+#dl.busy svg { animation: pulse .8s infinite alternate; }
 #toast { position: fixed; right: 12px; top: 6px; background: var(--ink); color: var(--bg); padding: 6px 10px; border-radius: 6px; opacity: 0; transition: opacity .2s; pointer-events: none; }
 #toast.show { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
@@ -51,6 +55,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: def
   <button class="icon" id="fwd" title="Forward (⌘])" aria-label="Forward"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   <button class="icon" id="reload" title="Reload (⌘R)" aria-label="Reload"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   <input id="addr" type="text" spellcheck="false" autocomplete="off" placeholder="Search Google or type a web address" aria-label="Address and search bar">
+  <button class="icon" id="dl" title="Downloads (⌥⌘L)" aria-label="Downloads"><svg viewBox="0 0 16 16"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   <button class="icon" id="star" title="Bookmark (⌘D)" aria-label="Bookmark this page"><svg viewBox="0 0 16 16"><path d="m8 2 1.8 3.7 4 .6-2.9 2.8.7 4L8 11.2 4.4 13.1l.7-4L2.2 6.3l4-.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
 </div>
 <div id="toast" role="status"></div>
@@ -99,6 +104,13 @@ function toast(msg) { $("toast").textContent = msg; $("toast").classList.add("sh
 
 listen("state", e => render(e.payload));
 listen("toast", e => toast(e.payload));
+let busy = 0;
+listen("downloads", e => {
+  if (e.payload === "started") busy++; else busy = Math.max(0, busy - 1);
+  $("dl").classList.toggle("busy", busy > 0);
+  if (e.payload !== "started") $("dl").classList.add("new");
+});
+$("dl").onclick = () => { $("dl").classList.remove("new"); invoke("show_downloads"); };
 listen("focus-address", () => { $("addr").focus(); $("addr").select(); });
 invoke("get_state").then(render);
 </script>

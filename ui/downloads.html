@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Downloads</title>
+<style>
+:root { --bg: #eef0ee; --surface: #fff; --ink: #15191d; --muted: #5a636d; --line: #d6dad6; --accent: #d52b1e; --good: #2c7a4b;
+  --body: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg: #101316; --surface: #191d21; --ink: #e7eaec; --muted: #9aa3ad; --line: #2b3136; --accent: #ff5747; --good: #5fc48d; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+main { max-width: 820px; margin: 0 auto; padding: 32px 16px 64px; display: grid; gap: 16px; }
+.head { display: flex; justify-content: space-between; align-items: baseline; }
+h1 { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0; }
+ul { list-style: none; margin: 0; padding: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+li { display: grid; grid-template-columns: 32px 1fr auto; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); align-items: center; }
+li:last-child { border-bottom: 0; }
+.ic { width: 32px; height: 38px; border: 1.5px solid var(--line); border-radius: 4px; display: grid; place-items: end center; font: 600 9px/1 ui-monospace, monospace; padding-bottom: 5px; color: var(--muted); text-transform: uppercase; }
+.name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sub.failed, .sub.missing { color: var(--accent); }
+.acts { display: flex; gap: 6px; }
+button { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 6px; padding: 5px 10px; font: 13px var(--body); cursor: pointer; }
+button:hover { border-color: var(--ink); }
+button.link { border: 0; background: none; color: var(--muted); padding: 0; }
+button.link:hover { color: var(--accent); }
+.empty { padding: 16px; color: var(--muted); display: block; }
+</style>
+</head>
+<body>
+<main>
+  <div class="head"><h1>Downloads</h1><button class="link" id="clear">Clear list</button></div>
+  <ul id="list"></ul>
+  <p class="sub">Files save straight to your Downloads folder. Clearing the list doesn't delete the files.</p>
+</main>
+<script>
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const when = ms => new Date(ms).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const ext = n => (n.includes(".") ? n.split(".").pop().slice(0, 4) : "file");
+const host = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return ""; } };
+const STATE = { downloading: "Downloading…", done: "", failed: "Failed", missing: "Moved or deleted" };
+
+async function load() {
+  const list = await invoke("get_downloads");
+  document.getElementById("list").innerHTML = list.length ? list.map(d => `
+    <li>
+      <div class="ic">${esc(ext(d.name))}</div>
+      <div><div class="name" title="${esc(d.path)}">${esc(d.name)}</div>
+        <div class="sub ${esc(d.state)}">${esc(STATE[d.state] || "")}${STATE[d.state] ? " · " : ""}${esc(host(d.url))} · ${when(d.at)}</div></div>
+      <div class="acts">${d.state === "done" ? `<button data-open="${esc(d.path)}">Open</button><button data-reveal="${esc(d.path)}">Show in Finder</button>` : ""}</div>
+    </li>`).join("") : `<li class="empty">Nothing downloaded yet.</li>`;
+}
+document.getElementById("list").addEventListener("click", async e => {
+  const o = e.target.closest("[data-open]"), r = e.target.closest("[data-reveal]");
+  try {
+    if (o) await invoke("open_download", { path: o.dataset.open, reveal: false });
+    if (r) await invoke("open_download", { path: r.dataset.reveal, reveal: true });
+  } catch (err) { alertLine(String(err)); }
+});
+function alertLine(msg) { document.querySelector("p.sub").textContent = msg; }
+document.getElementById("clear").addEventListener("click", async () => { await invoke("clear_downloads"); load(); });
+listen("downloads", load);
+load();
+</script>
+</body>
+</html>
