@@ -61,6 +61,8 @@ struct AppState {
     browser: Mutex<Browser>,
     store: Mutex<Store>,
     store_path: PathBuf,
+    /// Where each download was sent, by URL (macOS doesn't report the path when it finishes)
+    downloads: Mutex<std::collections::HashMap<String, PathBuf>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -110,6 +112,17 @@ fn to_url(input: &str) -> Option<Url> {
         }
     }
     Url::parse_with_params(SEARCH, &[("q", t), ("hl", "en")]).ok()
+}
+
+/// Sign-in providers whose popups must stay connected to the page that opened them.
+fn is_auth_popup(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or("");
+    let path = url.path();
+    host == "accounts.google.com"
+        || host == "appleid.apple.com"
+        || host.ends_with("login.microsoftonline.com")
+        || path.contains("oauth")
+        || path.contains("/authorize")
 }
 
 /// "file.pdf" -> "file (1).pdf" if it already exists, because macOS refuses to overwrite.
@@ -227,6 +240,12 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
     let builder = WebviewBuilder::new(label(id), target)
         // Links and buttons that open a new tab or window (target=_blank, "open in new tab")
         .on_new_window(move |url, _features| {
+            // Sign-in popups ("Continue with Google") talk back to the page that opened them,
+            // so they get a real popup window instead of a tab.
+            if is_auth_popup(&url) {
+                println!("[popup] allowing sign-in window: {url}");
+                return NewWindowResponse::Allow;
+            }
             let h = new_window_app.clone();
             let _ = new_window_app.run_on_main_thread(move || {
                 let _ = open_tab(&h, WebviewUrl::External(url));
@@ -280,6 +299,12 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
                         .unwrap_or_else(|| "download".into());
                     *destination = unique_path(&dir, &name);
                     println!("[download] {} -> {}", url, destination.display());
+                    wv.app_handle()
+                        .state::<AppState>()
+                        .downloads
+                        .lock()
+                        .unwrap()
+                        .insert(url.to_string(), destination.clone());
                 }
                 true
             }
@@ -287,8 +312,21 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
                 url, path, success, ..
             } => {
                 println!("[download] finished success={success} path={path:?} url={url}");
-                let msg = match (success, path) {
-                    (true, Some(p)) => format!("Downloaded to {}", p.display()),
+                let planned = wv
+                    .app_handle()
+                    .state::<AppState>()
+                    .downloads
+                    .lock()
+                    .unwrap()
+                    .remove(&url.to_string());
+                let msg = match (success, path.or(planned)) {
+                    (true, Some(p)) => format!(
+                        "Downloaded {}",
+                        p.file_name()
+                            .map(|n| n.to_string_lossy().to_string())
+                            .unwrap_or_default()
+                    ),
+                    (true, None) => "Downloaded to your Downloads folder".to_string(),
                     _ => "Download failed (details in Terminal)".to_string(),
                 };
                 let _ = wv.app_handle().emit_to("ui", "toast", msg);
@@ -645,6 +683,7 @@ fn main() {
                 browser: Mutex::new(Browser::default()),
                 store: Mutex::new(store),
                 store_path,
+                downloads: Mutex::new(Default::default()),
             });
 
             build_menu(&handle)?;
