@@ -1,0 +1,67 @@
+// Run: node --test tests/
+const test = require("node:test");
+const assert = require("node:assert");
+const L = require("../ui/study-logic.js");
+const DAY = 86400000, NOW = Date.parse("2026-11-18T12:00:00");
+const B = [20, 32, 44, 56, 68, 80];
+const sub = (id, extra = {}) => ({ id, name: id, level: "HL", requireTeacher: false, boundaries: B, topics: [], ...extra });
+const ses = (subject, score, daysAgo, extra = {}) => ({ subject, kind: "ranked", score, max: 100, markedBy: "self", at: NOW - daysAgo * DAY, topics: [], ...extra });
+
+test("a subject needs two ranked sessions before it gets a grade", () => {
+  assert.ok(L.subjectRank(sub("math"), [ses("math", 90, 1)], NOW).placement);
+  const r = L.subjectRank(sub("math"), [ses("math", 90, 1), ses("math", 70, 3)], NOW);
+  assert.ok(!r.placement); assert.strictEqual(r.grade, 7);
+});
+
+test("grade boundaries are respected", () => {
+  assert.strictEqual(L.gradeFromPct(55, B), 4);
+  assert.strictEqual(L.gradeFromPct(56, B), 5);
+  assert.strictEqual(L.gradeFromPct(10, B), 1);
+});
+
+test("recent sessions count more than old ones", () => {
+  const r = L.subjectRank(sub("p"), [ses("p", 90, 1), ses("p", 40, 50)], NOW);
+  assert.ok(r.rating > 65, "rating " + r.rating);
+});
+
+test("sessions older than 8 weeks and unrated ones don't count", () => {
+  assert.ok(L.subjectRank(sub("p"), [ses("p", 90, 60), ses("p", 90, 70)], NOW).placement);
+  assert.ok(L.subjectRank(sub("p"), [ses("p", 90, 1, { kind: "unrated" }), ses("p", 90, 2, { kind: "unrated" })], NOW).placement);
+});
+
+test("teacher-only subjects ignore self-marked work", () => {
+  const eng = sub("eng", { requireTeacher: true });
+  assert.ok(L.subjectRank(eng, [ses("eng", 90, 1), ses("eng", 90, 2)], NOW).placement);
+  assert.ok(!L.subjectRank(eng, [ses("eng", 90, 1, { markedBy: "teacher" }), ses("eng", 90, 2, { markedBy: "teacher" })], NOW).placement);
+});
+
+test("core points: TOK and EE grades", () => {
+  assert.strictEqual(L.corePoints("A", "A").points, 3);
+  assert.strictEqual(L.corePoints("B", "C").points, 1);
+  assert.ok(L.corePoints("E", "A").failing);
+  assert.strictEqual(L.corePoints("", "A"), null);
+});
+
+test("TOK, EE and CAS sections don't count as subjects in the projected total", () => {
+  const profile = { subjects: [sub("math"), sub("tok", { core: true }), sub("cas", { core: true })], core: { tok: "A", ee: "B" } };
+  const p = L.projectedTotal(profile, [ses("math", 90, 1), ses("math", 90, 2)], NOW);
+  assert.strictEqual(p.subjects, 1);
+  assert.strictEqual(p.total, 7 + 3);
+});
+
+test("today's tasks: a deadline in the next 48 hours comes first, at most 3 tasks", () => {
+  const S = { profile: { subjects: [sub("math"), sub("physics")], target: { ranked: 3, reviewDays: 5 } }, sessions: [], cards: [{ id: "c", state: "new", subject: "math" }],
+    activity: { reviews: {} }, resources: [] };
+  const cal = { events: [{ uid: "a", title: "Lab report", utc_ms: Date.now() + 20 * 3600e3, url: "https://x" }], done: [] };
+  const t = L.lobbyTasks(S, cal, Date.now());
+  assert.strictEqual(t[0].kind, "deadline");
+  assert.ok(t.length <= 3);
+  assert.ok(t.some(x => x.kind === "review"));
+});
+
+test("weekly progress counts ranked sessions since Monday", () => {
+  const monday = L.weekStart(NOW);
+  const w = L.weekProgress({ target: { ranked: 2, reviewDays: 1 } }, [ses("m", 50, 0), { ...ses("m", 50, 0), at: monday - DAY }], { reviews: { [L.localDateKey(NOW)]: 1 } }, NOW);
+  assert.strictEqual(w.rankedDone, 1);
+  assert.strictEqual(w.reviewDays, 1);
+});
