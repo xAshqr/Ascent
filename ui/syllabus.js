@@ -113,13 +113,14 @@ const SYLLABUS = {
     ]
   },
   cas: {
+    // Official CAS records live in ManageBac; this section is for planning and everything around it
     match: ["cas", "creativity activity service", "creativity, activity, service"],
     topics: [
-      { name: "Experiences", kw: ["experience", "experiences", "creativity", "activity", "service", "volunteering", "volunteer"] },
-      { name: "CAS project", kw: ["cas project", "project", "collaborative"] },
-      { name: "Reflections", kw: ["reflection", "reflections", "journal"] },
-      { name: "Learning outcomes", kw: ["learning outcome", "learning outcomes", "lo"] },
-      { name: "Portfolio and forms", kw: ["portfolio", "managebac", "form", "forms", "evidence", "guide", "handbook"] }
+      { name: "Project planning", kw: ["cas project", "project", "plan", "planning", "proposal", "timeline", "collaborative", "budget"] },
+      { name: "Experience ideas", kw: ["idea", "ideas", "experience", "experiences", "creativity", "activity", "service", "volunteering", "volunteer", "club", "opportunity"] },
+      { name: "Reflection drafts", kw: ["reflection", "reflections", "journal", "draft"] },
+      { name: "Learning outcomes", kw: ["learning outcome", "learning outcomes", "lo", "lo1", "lo2", "lo3", "lo4", "lo5", "lo6", "lo7"] },
+      { name: "Guides and examples", kw: ["guide", "handbook", "example", "examples", "exemplar", "requirements", "managebac", "form", "forms"] }
     ]
   }
 };

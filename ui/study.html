@@ -1058,6 +1058,9 @@ function whenText(d) {
   }
   function fillEmptyTopics() {
     ensureCore();
+    // CAS topics from the first version (before CAS became a planning space) move to the new ones
+    const cas = S.profile.subjects.find(s => s.id === "cas");
+    if (cas && cas.topics.join("|") === "Experiences|CAS project|Reflections|Learning outcomes|Portfolio and forms") cas.topics = [];
     for (const sub of S.profile.subjects) { if (!sub.topics?.length) { const lib = syllabusFor(sub); if (lib) sub.topics = lib.topics.map(t => t.name); } }
   }
 
