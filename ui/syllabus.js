@@ -91,6 +91,36 @@ const SYLLABUS = {
       { name: "Time and space", kw: ["time and space", "historical context", "cultural context", "representation"] },
       { name: "Intertextuality", kw: ["intertextuality", "intertextual", "connecting texts", "genre", "conventions"] }
     ]
+  },
+  tok: {
+    match: ["tok", "theory of knowledge"],
+    topics: [
+      { name: "Knowledge and the knower", kw: ["knowledge and the knower", "knower", "knowers", "core theme", "perspective", "perspectives", "bias", "certainty", "truth"] },
+      { name: "Optional themes", kw: ["optional theme", "knowledge and technology", "knowledge and language", "knowledge and politics", "knowledge and religion", "indigenous societies", "technology", "language", "politics", "religion", "indigenous"] },
+      { name: "Areas of knowledge", kw: ["areas of knowledge", "aok", "history", "human sciences", "natural sciences", "the arts", "arts", "mathematics"] },
+      { name: "TOK exhibition", kw: ["exhibition", "iapt", "prompt", "prompts", "object", "objects"] },
+      { name: "TOK essay", kw: ["essay", "prescribed title", "prescribed titles", "pt", "knowledge question", "knowledge questions", "claim", "counterclaim"] }
+    ]
+  },
+  ee: {
+    match: ["extended essay", "ee"],
+    topics: [
+      { name: "Research question", kw: ["research question", "rq", "topic", "subject choice"] },
+      { name: "Sources and research", kw: ["sources", "source", "research", "bibliography", "citation", "citations", "referencing", "mla", "apa", "database", "jstor"] },
+      { name: "Drafts and writing", kw: ["draft", "drafts", "first draft", "final draft", "outline", "structure", "writing", "word count"] },
+      { name: "Reflections (RPPF)", kw: ["reflection", "reflections", "rppf", "reflection session", "viva voce", "supervisor"] },
+      { name: "Criteria and guides", kw: ["criteria", "criterion", "assessment criteria", "guide", "exemplar", "exemplars", "rubric"] }
+    ]
+  },
+  cas: {
+    match: ["cas", "creativity activity service", "creativity, activity, service"],
+    topics: [
+      { name: "Experiences", kw: ["experience", "experiences", "creativity", "activity", "service", "volunteering", "volunteer"] },
+      { name: "CAS project", kw: ["cas project", "project", "collaborative"] },
+      { name: "Reflections", kw: ["reflection", "reflections", "journal"] },
+      { name: "Learning outcomes", kw: ["learning outcome", "learning outcomes", "lo"] },
+      { name: "Portfolio and forms", kw: ["portfolio", "managebac", "form", "forms", "evidence", "guide", "handbook"] }
+    ]
   }
 };
 

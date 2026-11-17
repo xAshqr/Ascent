@@ -126,6 +126,7 @@ textarea { min-height: 84px; resize: vertical; }
 .subjects button { display: flex; justify-content: space-between; gap: 8px; text-align: left; border: 0; background: transparent; padding: 9px 12px; border-radius: 9px; cursor: pointer; color: var(--scree); }
 .subjects button:hover { color: var(--ink); }
 .subjects button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 0 0 1px var(--line); font-weight: 600; }
+.corelabel { font-size: 12px; color: var(--scree); padding: 14px 12px 4px; }
 .subjects .n { font-variant-numeric: tabular-nums; font-weight: 400; color: var(--scree); }
 .inbox { border-radius: 14px; padding: 14px 16px; margin-bottom: 24px; background: color-mix(in srgb, var(--accent) 8%, var(--paper)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--line)); }
 .inbox .it { display: grid; grid-template-columns: minmax(0, 1fr) 150px 190px auto auto; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
@@ -439,10 +440,10 @@ function corePoints(tok, ee) {
 }
 function projectedTotal(profile, sessions, now) {
   let sum = 0, ranked = 0, placement = 0;
-  for (const sub of profile.subjects) { const r = subjectRank(sub, sessions, now); if (r.placement) placement++; else { sum += r.grade; ranked++; } }
+  for (const sub of profile.subjects.filter(x => !x.core)) { const r = subjectRank(sub, sessions, now); if (r.placement) placement++; else { sum += r.grade; ranked++; } }
   const core = corePoints(profile.core?.tok, profile.core?.ee);
   if (core) sum += core.points;
-  return { total: sum, ranked, placement, core, subjects: profile.subjects.length };
+  return { total: sum, ranked, placement, core, subjects: profile.subjects.filter(x => !x.core).length };
 }
 function schedule(card, rating, now) {
   let ease = card.ease || 2.5, interval = card.interval || 0, reps = card.reps || 0;
@@ -479,7 +480,7 @@ function lobbyTasks(S, cal, now) {
   const due = dueCards(S.cards, now).length;
   if (due > 0) tasks.push({ kind: "review", title: "Review " + due + (due === 1 ? " card" : " cards"), detail: "Spaced repetition, all subjects", go: "review" });
   const wk = weekProgress(profile, S.sessions, S.activity, now);
-  const ranks = profile.subjects.map(sub => ({ sub, r: subjectRank(sub, S.sessions, now), t: topicStatus(sub, S.sessions, now) }));
+  const ranks = profile.subjects.filter(x => !x.core).map(sub => ({ sub, r: subjectRank(sub, S.sessions, now), t: topicStatus(sub, S.sessions, now) }));
   if (wk.rankedDone < wk.rankedTarget) {
     const pick = ranks.find(x => x.r.placement) || ranks.slice().sort((a, b) => a.r.grade - b.r.grade)[0];
     if (pick) {
@@ -540,17 +541,19 @@ function whenText(d) {
   }
   addEventListener("hashchange", route);
 
-  const subjects = () => S.profile.subjects;
+  const subjects = () => S.profile.subjects;            // everything, TOK, EE and CAS included (resources, decks)
+  const graded = () => S.profile.subjects.filter(s => !s.core); // the six graded 1-7 (ranks, ridge, sessions)
   const subName = id => subjects().find(s => s.id === id)?.name || id;
   const tierName = g => (S.profile.tiers || DEFAULT_TIERS)[g] || DEFAULT_TIERS[g];
-  function fillSubjects(sel, withAll) {
+  function fillSubjects(sel, withAll, gradedOnly) {
     const cur = sel.value;
-    sel.innerHTML = (withAll ? '<option value="">All subjects</option>' : "") + subjects().map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
+    sel.innerHTML = (withAll ? '<option value="">All subjects</option>' : "") + (gradedOnly ? graded() : subjects()).map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join("");
     if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
   }
 
   function render() {
-    for (const id of ["qSub", "lSub", "cSub"]) fillSubjects($(id), false);
+    for (const id of ["qSub", "cSub"]) fillSubjects($(id), false);
+    fillSubjects($("lSub"), false, true);
     for (const id of ["rvSub", "dSub"]) fillSubjects($(id), true);
     if (!resSubject || !subjects().some(s => s.id === resSubject)) resSubject = subjects()[0]?.id || null;
     renderLobby(); renderResources(); renderLogTopics(); renderLogResources(); renderHistory(); renderCardTopics(); renderDeck(); renderReviewCount();
@@ -604,10 +607,10 @@ function whenText(d) {
 
   // Each subject is a peak, as tall as its grade. Placement subjects are dashed outlines.
   function drawRidge(now) {
-    const W = 1040, H = 330, base = H, top = 60, n = subjects().length;
+    const W = 1040, H = 330, base = H, top = 60, n = graded().length;
     if (!n) { $("ridgeSvg").innerHTML = ""; return; }
     const step = W / n;
-    const peaks = subjects().map((sub, i) => {
+    const peaks = graded().map((sub, i) => {
       const r = subjectRank(sub, S.sessions, now);
       const g = r.placement ? 0 : r.grade;
       const h = r.placement ? 70 : 60 + (g / 7) * (H - top - 60);
@@ -656,9 +659,9 @@ function whenText(d) {
 
   // ---------- resources ----------
   function renderResources() {
-    $("resSubs").innerHTML = subjects().map(s => {
+    $("resSubs").innerHTML = subjects().map((s, i, all) => {
       const n = S.resources.filter(r => r.subject === s.id).length;
-      return `<button type="button" data-s="${esc(s.id)}" aria-pressed="${s.id === resSubject}"><span>${esc(s.name)}</span><span class="n">${n || ""}</span></button>`;
+      return `${s.core && !all[i - 1]?.core ? '<span class="corelabel">Core</span>' : ""}<button type="button" data-s="${esc(s.id)}" aria-pressed="${s.id === resSubject}"><span>${esc(s.name)}</span><span class="n">${n || ""}</span></button>`;
     }).join("");
     $("resSubs").querySelectorAll("button").forEach(b => b.onclick = () => { resSubject = b.dataset.s; renderResources(); });
     const sub = subjects().find(s => s.id === resSubject);
@@ -976,7 +979,8 @@ function whenText(d) {
     for (const [id, v] of [["sTok", p.core?.tok], ["sEe", p.core?.ee]]) { $(id).innerHTML = GRADES.map(g => `<option value="${g}">${g || "Not set"}</option>`).join(""); $(id).value = v || ""; }
     const tiers = p.tiers || DEFAULT_TIERS;
     $("sTiers").innerHTML = [7, 6, 5, 4, 3, 2].map(g => `<label class="f">Grade ${g}<input id="tier${g}" value="${esc(tiers[g] || "")}"></label>`).join("");
-    $("sSubs").innerHTML = p.subjects.map((s, i) => `<div class="subj">
+    $("sSubs").innerHTML = p.subjects.map((s, i) => s.core ? `<div class="subj">
+      <label class="f">${esc(s.name)} topics (core, not graded 1–7)<textarea id="sx${i}">${esc(s.topics.join("\n"))}</textarea></label></div>` : `<div class="subj">
       <div class="grid2"><label class="f">Name<input id="sn${i}" value="${esc(s.name)}"></label>
       <label class="f">Level<select id="sl${i}"><option${s.level === "HL" ? " selected" : ""}>HL</option><option${s.level === "SL" ? " selected" : ""}>SL</option></select></label>
       <label class="f">Rank from<select id="st${i}"><option value="any"${!s.requireTeacher ? " selected" : ""}>My marking or a teacher's</option><option value="teacher"${s.requireTeacher ? " selected" : ""}>Teacher-marked only</option></select></label></div>
@@ -986,9 +990,9 @@ function whenText(d) {
   $("setupForm").addEventListener("submit", e => {
     e.preventDefault();
     const p = S.profile;
-    const subs = p.subjects.map((s, i) => ({ ...s, name: $("sn" + i).value.trim() || s.name, level: $("sl" + i).value, requireTeacher: $("st" + i).value === "teacher",
+    const subs = p.subjects.map((s, i) => s.core ? { ...s, topics: $("sx" + i).value.split("\n").map(t => t.trim()).filter(Boolean) } : ({ ...s, name: $("sn" + i).value.trim() || s.name, level: $("sl" + i).value, requireTeacher: $("st" + i).value === "teacher",
       boundaries: [0, 1, 2, 3, 4, 5].map(j => Number($(`sb${i}_${j}`).value) || 0), topics: $("sx" + i).value.split("\n").map(t => t.trim()).filter(Boolean) }));
-    const bad = subs.find(s => s.boundaries.some((b, j) => j && b < s.boundaries[j - 1]));
+    const bad = subs.find(s => !s.core && s.boundaries.some((b, j) => j && b < s.boundaries[j - 1]));
     if (bad) { msg($("sMsg"), `${bad.name}: boundaries must go up from grade 2 to grade 7.`, true); return; }
     const tiers = {}; for (const g of [7, 6, 5, 4, 3, 2]) tiers[g] = $("tier" + g).value.trim() || DEFAULT_TIERS[g]; tiers[1] = tiers[2];
     S.profile = { ...p, subjects: subs, tiers, weekendPlan: $("sPlan").value.trim(),
@@ -1042,7 +1046,13 @@ function whenText(d) {
     setupDirty = false; save(); render(); msg($("sylMsg"), `Topics set for ${n} subjects.`);
   });
   // first run: subjects with no topics get the IB syllabus ones
+  function ensureCore() {
+    for (const [id, name] of [["tok", "TOK"], ["ee", "Extended Essay"], ["cas", "CAS"]]) {
+      if (!S.profile.subjects.some(s => s.id === id)) S.profile.subjects.push({ id, name, core: true, level: "Core", requireTeacher: false, boundaries: [], topics: [] });
+    }
+  }
   function fillEmptyTopics() {
+    ensureCore();
     for (const sub of S.profile.subjects) { if (!sub.topics?.length) { const lib = syllabusFor(sub); if (lib) sub.topics = lib.topics.map(t => t.name); } }
   }
 
