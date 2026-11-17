@@ -62,9 +62,9 @@ const TESTS = [
   ["video", "YouTube video", "Play a video and try full screen."],
   ["newtablinks", "Links that open new tabs", "Click a link meant to open in a new tab. Does anything happen?"],
   ["claude", "Claude sign-in", "Sign in at claude.ai with email, then open Ascent v0."],
-  ["shortcuts", "Shortcuts", "⌘T ⌘W ⌘L ⌘R ⌘[ ⌘] ⌘D ⌘Y ⌘⇧] while a website has focus."],
+  ["shortcuts", "Shortcuts", "⌘T ⌘W ⌘L ⌘R ⌘[ ⌘] ⌘D ⌘Y ⌘⇧] ⌘1–9 while a website has focus."],
   ["copypaste", "Copy and paste", "⌘C / ⌘V in a website text box."],
-  ["print", "Printing", "⌘P on a page. Expected to fail in Phase 1; just note it."]
+  ["print", "Printing", "⌘P on a page."]
 ];
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem("phase1") || "{}"); } catch {}

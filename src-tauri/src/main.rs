@@ -13,7 +13,7 @@ use std::{
 };
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
-    webview::{DownloadEvent, PageLoadEvent, WebviewBuilder},
+    webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder},
     window::WindowBuilder,
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, WindowEvent,
 };
@@ -21,6 +21,9 @@ use tauri::{
 /// Height of the tab strip + toolbar, in logical pixels. Must match ui/index.html.
 const CHROME_H: f64 = 80.0;
 const SEARCH: &str = "https://www.google.com/search";
+/// Identify as Safari on Mac so Google Docs and others don't flag an "unsupported browser".
+#[cfg(target_os = "macos")]
+const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const START_PAGE: &str = "start.html";
 const MAX_HISTORY: usize = 3000;
 
@@ -106,7 +109,28 @@ fn to_url(input: &str) -> Option<Url> {
             return Some(u);
         }
     }
-    Url::parse_with_params(SEARCH, &[("q", t)]).ok()
+    Url::parse_with_params(SEARCH, &[("q", t), ("hl", "en")]).ok()
+}
+
+/// "file.pdf" -> "file (1).pdf" if it already exists, because macOS refuses to overwrite.
+fn unique_path(dir: &std::path::Path, name: &str) -> PathBuf {
+    let first = dir.join(name);
+    if !first.exists() {
+        return first;
+    }
+    let p = std::path::Path::new(name);
+    let stem = p
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| name.to_string());
+    let ext = p
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+    (1..1000)
+        .map(|i| dir.join(format!("{stem} ({i}){ext}")))
+        .find(|c| !c.exists())
+        .unwrap_or(first)
 }
 
 fn save_store(state: &AppState) {
@@ -199,7 +223,16 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
     };
     let window = app.get_window("main").ok_or("main window missing")?;
 
+    let new_window_app = app.clone();
     let builder = WebviewBuilder::new(label(id), target)
+        // Links and buttons that open a new tab or window (target=_blank, "open in new tab")
+        .on_new_window(move |url, _features| {
+            let h = new_window_app.clone();
+            let _ = new_window_app.run_on_main_thread(move || {
+                let _ = open_tab(&h, WebviewUrl::External(url));
+            });
+            NewWindowResponse::Deny
+        })
         .on_page_load(move |wv, payload| {
             let app = wv.app_handle().clone();
             let url = payload.url().to_string();
@@ -245,20 +278,26 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
                                 .filter(|s| !s.is_empty())
                         })
                         .unwrap_or_else(|| "download".into());
-                    *destination = dir.join(name);
+                    *destination = unique_path(&dir, &name);
+                    println!("[download] {} -> {}", url, destination.display());
                 }
                 true
             }
-            DownloadEvent::Finished { path, success, .. } => {
+            DownloadEvent::Finished {
+                url, path, success, ..
+            } => {
+                println!("[download] finished success={success} path={path:?} url={url}");
                 let msg = match (success, path) {
                     (true, Some(p)) => format!("Downloaded to {}", p.display()),
-                    _ => "Download failed".to_string(),
+                    _ => "Download failed (details in Terminal)".to_string(),
                 };
                 let _ = wv.app_handle().emit_to("ui", "toast", msg);
                 true
             }
             _ => true,
         });
+    #[cfg(target_os = "macos")]
+    let builder = builder.user_agent(SAFARI_UA);
 
     window
         .add_child(
@@ -476,6 +515,8 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .item(&item("open_location", "Open Location…", "CmdOrCtrl+L")?)
         .separator()
         .item(&item("close_tab", "Close Tab", "CmdOrCtrl+W")?)
+        .separator()
+        .item(&item("print", "Print…", "CmdOrCtrl+P")?)
         .build()?;
     let edit = SubmenuBuilder::new(app, "Edit")
         .undo()
@@ -508,6 +549,16 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         .item(&item("next_tab", "Show Next Tab", "CmdOrCtrl+Shift+]")?)
         .item(&item("prev_tab", "Show Previous Tab", "CmdOrCtrl+Shift+[")?)
+        .separator()
+        .item(&item("tab_1", "Tab 1", "CmdOrCtrl+1")?)
+        .item(&item("tab_2", "Tab 2", "CmdOrCtrl+2")?)
+        .item(&item("tab_3", "Tab 3", "CmdOrCtrl+3")?)
+        .item(&item("tab_4", "Tab 4", "CmdOrCtrl+4")?)
+        .item(&item("tab_5", "Tab 5", "CmdOrCtrl+5")?)
+        .item(&item("tab_6", "Tab 6", "CmdOrCtrl+6")?)
+        .item(&item("tab_7", "Tab 7", "CmdOrCtrl+7")?)
+        .item(&item("tab_8", "Tab 8", "CmdOrCtrl+8")?)
+        .item(&item("tab_9", "Last Tab", "CmdOrCtrl+9")?)
         .build()?;
 
     let menu = MenuBuilder::new(app)
@@ -549,6 +600,29 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             let _ = open_tab(app, WebviewUrl::App("library.html".into()));
         }
         "next_tab" => cycle(app, 1),
+        "print" => {
+            if let Some(wv) = active_webview(app) {
+                if wv.print().is_err() {
+                    let _ = app.emit_to("ui", "toast", "Printing isn't available for this page");
+                }
+            }
+        }
+        id if id.starts_with("tab_") => {
+            let n: usize = id[4..].parse().unwrap_or(1);
+            let target = {
+                let st = app.state::<AppState>();
+                let b = st.browser.lock().unwrap();
+                // Safari-style: Cmd+9 always means the last tab
+                if n == 9 {
+                    b.tabs.last().map(|t| t.id)
+                } else {
+                    b.tabs.get(n - 1).map(|t| t.id)
+                }
+            };
+            if let Some(t) = target {
+                activate(app, t);
+            }
+        }
         "prev_tab" => cycle(app, -1),
         _ => {}
     });
