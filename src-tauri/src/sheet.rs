@@ -191,9 +191,9 @@ pub fn rows_to_items(rows: &[Vec<String>], subject: &str, today: (i32, u32, u32)
         } else if work.is_empty() {
             format!("{subject}: {topic}")
         } else if topic.is_empty() {
-            format!("{subject} HW: {work}")
+            format!("{subject} practice: {work}")
         } else {
-            format!("{subject} HW · {topic}: {work}")
+            format!("{subject} practice · {topic}: {work}")
         };
         let detail = [work.as_str(), book.as_str()]
             .iter()
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(items[0].date, "2026-09-01");
         assert_eq!(
             titles[0],
-            "Maths HW · Arithmetic and Geometric Sequences: Suggested practice"
+            "Maths practice · Arithmetic and Geometric Sequences: Suggested practice"
         );
         assert!(titles[1].contains("Arithmetic and Geometric Sequences (cont'd)"));
         assert_eq!(titles[2], "Maths Quiz");

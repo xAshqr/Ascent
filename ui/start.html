@@ -80,6 +80,11 @@ footer a { color: var(--muted); }
 .item .meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
 .item.done { opacity: .5; }
 .item.done .ti { text-decoration: line-through; }
+/* recommended practice from the homework sheet: quieter than real deadlines */
+.item.plan { background: transparent; border: 1px dashed var(--line); border-left: 3px dashed var(--c); }
+.item.plan .ti { font-weight: 500; }
+.item.plan.assess { background: var(--bg); border: 0; border-left: 3px solid var(--c); }
+.item.plan.assess .ti { font-weight: 700; }
 .item.late { background: color-mix(in srgb, var(--accent) 10%, var(--bg)); }
 .connect { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 16px 18px; border-radius: 12px; border: 1px dashed var(--line); color: var(--muted); }
 .connect a { color: var(--accent); font-weight: 600; text-decoration: none; white-space: nowrap; }
@@ -202,13 +207,16 @@ async function loadWeek() {
   try { CAL = await invoke("calendar_data"); } catch { return; }
   drawWeek();
 }
+const isPlan = e => e.uid.startsWith("sheet:");
+const isAssess = e => /\b(quiz|test|exam|assessment)\b/i.test(e.title) && !/ practice/i.test(e.title);
 function itemHtml(e, feeds, done, late) {
   const f = feeds[e.feed] || { color: "#5a636d", name: "" }, due = dueOf(e);
+  const plan = isPlan(e), assess = plan && isAssess(e);
   const time = due.allDay ? "All day" : due.at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
   const title = e.url ? `<a class="ti" href="${esc(e.url)}" title="${esc(e.description || e.title)}">${esc(e.title)}</a>` : `<span class="ti" title="${esc(e.description || e.title)}">${esc(e.title)}</span>`;
-  return `<div class="item ${done ? "done" : ""} ${late ? "late" : ""}" style="--c:${esc(f.color)}">
+  return `<div class="item ${done ? "done" : ""} ${late ? "late" : ""} ${plan ? "plan" : ""} ${assess ? "assess" : ""}" style="--c:${esc(f.color)}">
     <input type="checkbox" class="tick" data-uid="${esc(e.uid)}" ${done ? "checked" : ""} aria-label="Done: ${esc(e.title)}">
-    <div>${title}<div class="meta">${late ? due.at.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }) + " · " : ""}${time}${f.name ? " · " + esc(f.name) : ""}</div></div></div>`;
+    <div>${title}<div class="meta">${late ? due.at.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }) + " · " : ""}${plan && !assess ? "Recommended · may come up in class" : time + (f.name ? " · " + esc(f.name) : "")}</div></div></div>`;
 }
 function drawWeek() {
   const body = document.getElementById("weekBody");
@@ -226,7 +234,8 @@ function drawWeek() {
   document.getElementById("upd").textContent = (errs ? `${errs} feed${errs > 1 ? "s" : ""} not updating · ` : "") + (CAL.updated ? "Updated " + ago(CAL.updated) : "Updating…");
   const byDay = {};
   for (const e of CAL.events) { const k = dayKey(dueOf(e).at); (byDay[k] = byDay[k] || []).push(e); }
-  for (const k in byDay) byDay[k].sort((a, b) => dueOf(a).at - dueOf(b).at);
+  const rank = e => isPlan(e) && !isAssess(e) ? 1 : 0;
+  for (const k in byDay) byDay[k].sort((a, b) => rank(a) - rank(b) || dueOf(a).at - dueOf(b).at);
   // overdue: past 14 days, not ticked off (only on the current week)
   const now = new Date();
   const late = weekOffset !== 0 ? [] : CAL.events.filter(e => { const d = dueOf(e).at; return d < now && now - d < 14 * DAY && !done.has(e.uid) && dayKey(d) < dayKey(start) && !e.uid.startsWith("sheet:"); })
