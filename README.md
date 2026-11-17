@@ -37,7 +37,7 @@ Builds Ascent.app and copies it to Applications. Run this again after each updat
 | ⇧⌘L | Side panel on/off |
 | ⇧⌘D | Add this page to the sidebar |
 
-**Drag and drop:** drag a tab along the tab bar to reorder it, onto the left or right half of the page to split, or onto the sidebar to pin it. In the sidebar, click an icon to open it in the side panel, double-click to open it in a tab.
+**Drag and drop:** drag a tab along the bar and it slides into place, Safari-style. Pull it well away from the bar and it comes loose: drop it on the left or right half of the page to split, or on the sidebar to pin it. Drag the line between split panes, or the side panel's edge, to resize. In the sidebar, click an icon to open it in the side panel, double-click to open it in a tab.
 | ⌥⌘1 / ⌥⌘2 | Study / Life workspace |
 
 Appearance (light/dark/auto) and accent colour are in the View menu. Distraction blocking for the Study workspace is in the Workspace menu.

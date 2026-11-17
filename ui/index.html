@@ -79,7 +79,8 @@ body.vertical #bar { top: 0; }
 .sep { width: 1px; height: 20px; background: var(--line); margin: 0 4px; flex: none; }
 
 /* ---- dividers drawn in the gaps between websites ---- */
-.divider { position: fixed; display: none; }
+.divider { position: fixed; display: none; cursor: col-resize; z-index: 2; }
+.divider:hover::after, .divider.active::after { background: var(--accent); width: 2px; margin-left: -.5px; }
 .divider::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--line); }
 .divider.split::before { content: ""; position: absolute; top: 50%; left: 50%; width: 4px; height: 36px; transform: translate(-50%, -50%); border-radius: 2px; background: var(--muted); opacity: .45; }
 
@@ -93,13 +94,16 @@ body.vertical #bar { top: 0; }
 #rail .add:hover { border-color: var(--ink); color: var(--ink); }
 
 /* ---- tab drag and drop ---- */
+.tabs.sliding .tab { transition: transform .16s cubic-bezier(.2,.7,.3,1); }
+.tabs.sliding .tab.lifted { transition: none; z-index: 3; position: relative; box-shadow: 0 4px 14px rgba(0,0,0,.16); }
+.tabs.nomotion .tab { transition: none !important; }
 .tab.dragging { opacity: .35; }
 #ghost { position: fixed; z-index: 10; pointer-events: none; padding: 6px 10px; border-radius: 7px; background: var(--active); border: 1px solid var(--accent);
   box-shadow: 0 6px 18px rgba(0,0,0,.18); font-size: 12px; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: none; }
-#marker { position: fixed; z-index: 9; background: var(--accent); border-radius: 2px; display: none; pointer-events: none; }
 #zones, #railzone { position: fixed; display: none; gap: 6px; padding: 6px; pointer-events: none; z-index: 4; }
 #zones { grid-template-columns: 1fr 1fr; }
-.z, #railzone { border: 2px dashed var(--line); border-radius: 12px; display: grid; place-items: center; color: var(--muted); font-size: 14px; font-weight: 600; background: var(--bg); }
+.z { display: grid; }
+.z, #railzone { border: 2px dashed var(--line); border-radius: 12px; place-items: center; color: var(--muted); font-size: 14px; font-weight: 600; background: var(--bg); }
 #railzone.narrow { writing-mode: vertical-rl; font-size: 12px; padding: 6px 0; }
 .z.hot, #railzone.hot { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
@@ -144,7 +148,6 @@ body.vertical #bar { top: 0; }
 <div id="zones"><div class="z" data-z="left">Split: left</div><div class="z" data-z="right">Split: right</div></div>
 <div id="railzone">Add to sidebar</div>
 <div id="ghost"></div>
-<div id="marker"></div>
 
 <div class="divider split" id="splitDiv"></div>
 <div class="divider" id="panelDiv"></div>
@@ -248,78 +251,164 @@ $("pins").addEventListener("click", e => {
 });
 $("addPin").onclick = () => invoke("sidebar", { action: "add" }).catch(err => toast(String(err)));
 
-// ---- drag tabs: reorder, drop on the page to split, drop on the sidebar to pin ----
+// ---- drag tabs like Safari/Chrome ----
+// The tab slides along the bar ("on rails") and the others make room. Pull it well away from
+// the bar and it comes loose: then drop it on the page to split, or on the sidebar to pin it.
 let drag = null, suppressClick = false;
+const TEAR = 38;          // px away from the bar before a tab comes loose
 const inRect = (x, y, r, pad = 0) => r && x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad;
 const domRect = el => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
-function tabList() { return document.querySelector(document.body.classList.contains("vertical") ? "#side .tabs" : "#strip .tabs"); }
+const isVertical = () => document.body.classList.contains("vertical");
+function tabList() { return document.querySelector(isVertical() ? "#side .tabs" : "#strip .tabs"); }
 function placeBox(el, r, display) { Object.assign(el.style, { display, left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" }); }
+function sideArea() { const g = state.geometry || {}; if (!g.rail) return null; const x = (g.panel || g.rail).x; return { x, y: g.rail.y, w: g.width - x, h: g.rail.h }; }
 
 document.addEventListener("pointerdown", e => {
   const t = e.target.closest(".tab");
   if (!t || e.button !== 0 || e.target.closest("[data-close]")) return;
-  drag = { id: Number(t.dataset.id), el: t, x0: e.clientX, y0: e.clientY, started: false, overPage: false, zone: null, before: null };
+  const list = t.parentElement, vertical = isVertical();
+  const tabs = [...list.querySelectorAll(".tab")];
+  drag = {
+    id: Number(t.dataset.id), el: t, list, vertical, x0: e.clientX, y0: e.clientY, started: false, loose: false, overPage: false, zone: null,
+    // positions at the start, so the maths doesn't fight the animation
+    items: tabs.map(el => ({ el, id: Number(el.dataset.id), r: el.getBoundingClientRect() })),
+    index: tabs.indexOf(t), target: tabs.indexOf(t)
+  };
   t.setPointerCapture(e.pointerId);
 });
+
+function slideTo(x, y) {
+  const d = drag, me = d.items[d.index], along = d.vertical ? y - d.y0 : x - d.x0;
+  const size = (d.vertical ? me.r.height : me.r.width) + 2;
+  d.el.style.transform = d.vertical ? `translateY(${along}px)` : `translateX(${along}px)`;
+  const center = (d.vertical ? me.r.top + me.r.height / 2 : me.r.left + me.r.width / 2) + along;
+  // where it would land: count the other tabs whose middle is before our middle
+  let target = 0;
+  d.items.forEach((it, i) => { if (i !== d.index && (d.vertical ? it.r.top + it.r.height / 2 : it.r.left + it.r.width / 2) < center) target++; });
+  d.target = target;
+  d.items.forEach((it, i) => {
+    if (i === d.index) return;
+    let shift = 0;
+    if (i > d.index && i <= target) shift = -size;      // moved right/down past them: they slide back
+    if (i < d.index && i >= target) shift = size;       // moved left/up past them: they slide forward
+    it.el.style.transform = shift ? (d.vertical ? `translateY(${shift}px)` : `translateX(${shift}px)`) : "";
+  });
+}
+function clearSlide() { drag.items.forEach(it => it.el.style.transform = ""); }
+
+function setLoose(loose) {
+  const d = drag; d.loose = loose;
+  d.list.classList.toggle("sliding", !loose);
+  d.el.classList.toggle("lifted", !loose);
+  d.el.classList.toggle("dragging", loose);
+  $("ghost").style.display = loose ? "block" : "none";
+  if (loose) clearSlide();
+}
+
 document.addEventListener("pointermove", e => {
   if (!drag) return;
-  const { clientX: x, clientY: y } = e;
-  if (!drag.started) {
-    if (Math.hypot(x - drag.x0, y - drag.y0) < 6) return;
-    drag.started = true;
-    drag.el.classList.add("dragging");
-    $("ghost").textContent = drag.el.querySelector(".t")?.textContent || "Tab";
-    $("ghost").style.display = "block";
+  const d = drag, { clientX: x, clientY: y } = e;
+  if (!d.started) {
+    if (Math.hypot(x - d.x0, y - d.y0) < 5) return;
+    d.started = true;
+    $("ghost").textContent = d.el.querySelector(".t")?.textContent || "Tab";
+    setLoose(false);
   }
-  Object.assign($("ghost").style, { left: x + 12 + "px", top: y + 10 + "px" });
+  // how far from the bar, across it
+  const across = d.vertical ? Math.abs(x - d.x0) : Math.abs(y - d.y0);
+  const nearBar = inRect(x, y, domRect(d.list), d.vertical ? 30 : 16);
+  if (!d.loose && across > TEAR && !nearBar) setLoose(true);
+  else if (d.loose && nearBar) setLoose(false);
 
-  const g = state.geometry || {};
-  const side = g.rail ? { x: (g.panel || g.rail).x, y: g.rail.y, w: g.width - (g.panel || g.rail).x, h: g.rail.h } : null;
-  const overPage = inRect(x, y, g.content) || inRect(x, y, side);
-  if (overPage !== drag.overPage) {
-    drag.overPage = overPage;
-    invoke("tab_drag", { action: overPage ? "over_page" : "end" });
-    if (overPage) { placeBox($("zones"), g.content, "grid"); if (side) { placeBox($("railzone"), side, "grid"); $("railzone").classList.toggle("narrow", side.w < 120); } }
-    else { $("zones").style.display = "none"; $("railzone").style.display = "none"; }
-  }
-  // which target is under the pointer
+  if (!d.loose) { slideTo(x, y); updatePage(false); return; }
+
+  Object.assign($("ghost").style, { left: x + 12 + "px", top: y + 10 + "px" });
+  const g = state.geometry || {}, side = sideArea();
+  updatePage(inRect(x, y, g.content) || inRect(x, y, side));
   document.querySelectorAll(".z, #railzone").forEach(z => z.classList.remove("hot"));
-  $("marker").style.display = "none";
-  drag.zone = null;
-  if (side && inRect(x, y, side)) { drag.zone = "sidebar"; $("railzone").classList.add("hot"); }
-  else if (inRect(x, y, g.content)) {
-    drag.zone = x < g.content.x + g.content.w / 2 ? "left" : "right";
-    document.querySelector(`.z[data-z="${drag.zone}"]`).classList.add("hot");
-  } else {
-    const list = tabList();
-    if (inRect(x, y, domRect(list), 14)) {
-      const vertical = document.body.classList.contains("vertical");
-      const others = [...list.querySelectorAll(".tab")].filter(el => el !== drag.el);
-      const next = others.find(el => { const r = el.getBoundingClientRect(); return vertical ? y < r.top + r.height / 2 : x < r.left + r.width / 2; });
-      drag.zone = "move";
-      drag.before = next ? Number(next.dataset.id) : null;
-      const ref = (next || others[others.length - 1] || drag.el).getBoundingClientRect();
-      const m = $("marker");
-      if (vertical) placeBox(m, { x: ref.left, y: (next ? ref.top : ref.bottom) - 1, w: ref.width, h: 2 }, "block");
-      else placeBox(m, { x: (next ? ref.left : ref.right) - 1, y: ref.top, w: 2, h: ref.height }, "block");
-    }
-  }
+  d.zone = null;
+  if (side && inRect(x, y, side)) { d.zone = "sidebar"; $("railzone").classList.add("hot"); }
+  else if (inRect(x, y, g.content)) { d.zone = x < g.content.x + g.content.w / 2 ? "left" : "right"; document.querySelector(`.z[data-z="${d.zone}"]`).classList.add("hot"); }
 });
-function endDrag() {
+
+// hide websites (and show drop zones) only while a loose tab is over the page
+function updatePage(over) {
+  const d = drag;
+  if (over === d.overPage) return;
+  d.overPage = over;
+  invoke("tab_drag", { action: over ? "over_page" : "end" });
+  const g = state.geometry || {}, side = sideArea();
+  if (over) { placeBox($("zones"), g.content, "grid"); if (side) { placeBox($("railzone"), side, "grid"); $("railzone").classList.toggle("narrow", side.w < 120); } }
+  else { $("zones").style.display = "none"; $("railzone").style.display = "none"; }
+}
+
+function endDrag(cancel) {
   if (!drag) return;
   const d = drag; drag = null;
-  d.el.classList.remove("dragging");
-  ["ghost", "marker", "zones", "railzone"].forEach(id => $(id).style.display = "none");
+  ["ghost", "zones", "railzone"].forEach(id => $(id).style.display = "none");
+  d.list.classList.remove("sliding");
+  d.el.classList.remove("lifted", "dragging");
   if (!d.started) return;
-  suppressClick = true; setTimeout(() => suppressClick = false, 50);
-  if (d.zone === "move") invoke("tab_drag", { action: "move", id: d.id, before: d.before });
-  if (d.zone === "left" || d.zone === "right") invoke("tab_drag", { action: "split", id: d.id, side: d.zone });
-  if (d.zone === "sidebar") invoke("tab_drag", { action: "sidebar", id: d.id });
-  invoke("tab_drag", { action: "end" });
+  suppressClick = true; setTimeout(() => suppressClick = false, 60);
+  if (!d.loose && !cancel && d.target !== d.index) {
+    // put it in its new place right away (no flicker), then tell Rust
+    const others = d.items.filter((_, i) => i !== d.index);
+    const before = others[d.target] ? others[d.target].id : null;
+    d.list.classList.add("nomotion");
+    d.items.forEach(it => it.el.style.transform = "");
+    if (before) d.list.insertBefore(d.el, others[d.target].el); else d.list.appendChild(d.el);
+    requestAnimationFrame(() => d.list.classList.remove("nomotion"));
+    invoke("tab_drag", { action: "move", id: d.id, before });
+  } else {
+    d.items.forEach(it => it.el.style.transform = "");
+  }
+  if (d.loose && !cancel) {
+    if (d.zone === "left" || d.zone === "right") invoke("tab_drag", { action: "split", id: d.id, side: d.zone });
+    if (d.zone === "sidebar") invoke("tab_drag", { action: "sidebar", id: d.id });
+  }
+  if (d.overPage) invoke("tab_drag", { action: "end" });
 }
-document.addEventListener("pointerup", endDrag);
-document.addEventListener("pointercancel", endDrag);
-document.addEventListener("keydown", e => { if (e.key === "Escape" && drag) { drag.zone = null; endDrag(); } });
+document.addEventListener("pointerup", () => endDrag(false));
+document.addEventListener("pointercancel", () => endDrag(true));
+document.addEventListener("keydown", e => { if (e.key === "Escape" && drag) endDrag(true); });
+
+// ---- drag the dividers: split ratio and side panel width ----
+let resizing = null, rafPending = false;
+document.addEventListener("pointerdown", e => {
+  const dv = e.target.closest(".divider");
+  if (!dv || e.button !== 0) return;
+  const g = state.geometry; if (!g) return;
+  resizing = { kind: dv.id === "splitDiv" ? "split" : "panel", el: dv, g, value: null };
+  dv.setPointerCapture(e.pointerId);
+  dv.classList.add("active");
+  e.preventDefault();
+});
+document.addEventListener("pointermove", e => {
+  if (!resizing) return;
+  const { g, kind, el } = resizing, GAP = 6, x = e.clientX;
+  if (kind === "split") {
+    const v = Math.min(0.8, Math.max(0.2, (x - GAP / 2 - g.content.x) / (g.content.w - GAP)));
+    resizing.value = v;
+    el.style.left = (g.content.x + (g.content.w - GAP) * v) + "px";
+  } else {
+    const right = g.rail ? g.rail.x : g.width;
+    const v = Math.min(760, Math.max(300, right - x - GAP / 2));
+    resizing.value = v;
+    el.style.left = (right - v - GAP) + "px";
+  }
+  if (!rafPending) {
+    rafPending = true;
+    requestAnimationFrame(() => { rafPending = false; if (resizing && resizing.value != null) invoke("resize", { kind: resizing.kind, value: resizing.value, done: false }); });
+  }
+});
+function endResize() {
+  if (!resizing) return;
+  const r = resizing; resizing = null;
+  r.el.classList.remove("active");
+  if (r.value != null) invoke("resize", { kind: r.kind, value: r.value, done: true });
+}
+document.addEventListener("pointerup", endResize);
+document.addEventListener("pointercancel", endResize);
 
 // ---- address bar: inline autocomplete from history and bookmarks ----
 const addr = $("addr");

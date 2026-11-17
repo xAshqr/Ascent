@@ -147,6 +147,10 @@ struct Prefs {
     panel_open: bool,
     /// Block distracting sites in the Study workspace
     focus_block: bool,
+    /// Share of the page the left split pane gets (dragged by the user)
+    split_ratio: f64,
+    /// Side panel width (dragged by the user)
+    panel_w: f64,
     distractions: Vec<String>,
 }
 
@@ -164,6 +168,8 @@ impl Default for Prefs {
             vertical_tabs: false,
             panel_open: false,
             focus_block: true,
+            split_ratio: 0.5,
+            panel_w: geometry::PANEL_W,
             distractions: [
                 "instagram.com",
                 "tiktok.com",
@@ -354,7 +360,18 @@ fn window_geometry(app: &AppHandle) -> geometry::Geometry {
             Some((s.width, s.height))
         })
         .unwrap_or((1280.0, 820.0));
-    geometry::compute(w, h, p.vertical_tabs, p.panel_open, split, p.rail)
+    geometry::compute(
+        w,
+        h,
+        geometry::Layout {
+            vertical: p.vertical_tabs,
+            panel_open: p.panel_open,
+            split,
+            rail: p.rail,
+            split_ratio: p.split_ratio,
+            panel_w: p.panel_w,
+        },
+    )
 }
 
 fn snapshot(app: &AppHandle) -> Snapshot {
@@ -1460,6 +1477,26 @@ fn sidebar(app: AppHandle, action: String, url: Option<String>) -> Result<(), St
     Ok(())
 }
 
+/// Dragging the divider between split panes ("split", value = left share) or the side panel's
+/// edge ("panel", value = width). Updates live; saved to disk when the drag ends.
+#[tauri::command]
+fn resize(app: AppHandle, kind: String, value: f64, done: bool) {
+    {
+        let st = app.state::<AppState>();
+        let mut s = st.store.lock().unwrap();
+        match kind.as_str() {
+            "split" => s.prefs.split_ratio = value.clamp(0.2, 0.8),
+            "panel" => s.prefs.panel_w = value.clamp(geometry::PANEL_MIN, geometry::PANEL_MAX),
+            _ => return,
+        }
+    }
+    layout(&app);
+    if done {
+        save_store(&app.state::<AppState>());
+        emit_state(&app);
+    }
+}
+
 /// Tab drag and drop from the ui.
 #[tauri::command]
 fn tab_drag(
@@ -1880,7 +1917,8 @@ fn main() {
             allow_site,
             ui_action,
             sidebar,
-            tab_drag
+            tab_drag,
+            resize
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");
