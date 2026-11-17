@@ -321,8 +321,9 @@ fn close(app: &AppHandle, id: u32) {
 }
 
 fn cycle(app: &AppHandle, step: i32) {
+    let st = app.state::<AppState>();
     let target = {
-        let b = app.state::<AppState>().browser.lock().unwrap();
+        let b = st.browser.lock().unwrap();
         let n = b.tabs.len() as i32;
         if n == 0 {
             return;
