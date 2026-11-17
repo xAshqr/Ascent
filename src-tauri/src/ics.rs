@@ -14,6 +14,8 @@ pub struct Item {
     pub description: String,
     pub url: String,
     pub when: When,
+    /// STATUS:COMPLETED (e.g. turned in on Classroom)
+    pub completed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -166,6 +168,7 @@ pub fn parse(text: &str) -> Vec<Item> {
             "SUMMARY" => it.title = unescape(value).trim().to_string(),
             "DESCRIPTION" => it.description = unescape(value).trim().chars().take(400).collect(),
             "URL" => it.url = value.trim().to_string(),
+            "STATUS" => it.completed = value.trim().eq_ignore_ascii_case("COMPLETED"),
             "DTSTART" => start = parse_when(params, value),
             "DUE" => due = parse_when(params, value),
             _ => {}
@@ -178,7 +181,7 @@ pub fn parse(text: &str) -> Vec<Item> {
 mod tests {
     use super::*;
 
-    const FEED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:mb-1\r\nSUMMARY:Physics IA draft\\, part 1\r\nDTSTART;TZID=Europe/Zurich:20261120T080000\r\nURL:https://ecolint.managebac.com/student/tasks/1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:gc-2\r\nSUMMARY:French vocab q\r\n uiz\r\nDTSTART;VALUE=DATE:20261119\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Lang Lit essay\r\nDTSTART:20261121T225900Z\r\nDESCRIPTION:Line one\\nLine two\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:t-1\r\nSUMMARY:Kognity task\r\nDTSTART:20261101T090000Z\r\nDUE:20261123T170000Z\r\nEND:VTODO\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:No date\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const FEED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:mb-1\r\nSUMMARY:Physics IA draft\\, part 1\r\nDTSTART;TZID=Europe/Zurich:20261120T080000\r\nURL:https://ecolint.managebac.com/student/tasks/1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:gc-2\r\nSUMMARY:French vocab q\r\n uiz\r\nDTSTART;VALUE=DATE:20261119\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Lang Lit essay\r\nDTSTART:20261121T225900Z\r\nDESCRIPTION:Line one\\nLine two\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:t-1\r\nSUMMARY:Kognity task\r\nSTATUS:COMPLETED\r\nDTSTART:20261101T090000Z\r\nDUE:20261123T170000Z\r\nEND:VTODO\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:No date\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
     #[test]
     fn reads_events_todos_and_folding() {
@@ -192,6 +195,7 @@ mod tests {
         assert!(!items[2].uid.is_empty());
         // to-dos use their due date, not their start
         assert_eq!(items[3].when, parse_when("", "20261123T170000Z"));
+        assert!(items[3].completed && !items[0].completed);
     }
 
     #[test]

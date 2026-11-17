@@ -74,13 +74,17 @@ details p { margin-top: 6px; font-size: 14px; }
     </details>
     <details>
       <summary>Google Classroom</summary>
+      <p>Ecolint has switched off Classroom's calendar links, so Ascent uses a small script that runs in <b>your own</b> Google account and reads your assignments through Google's official Classroom API. Turned-in work shows as done. About 5 minutes, once:</p>
       <ol>
-        <li>Every Classroom class has its own Google Calendar with its due dates. Open <b>calendar.google.com</b> with your school account.</li>
-        <li>Under <b>My calendars</b>, hover a class → <b>⋮</b> → <b>Settings and sharing</b>.</li>
-        <li>Scroll to <b>Integrate calendar</b> and copy <b>Secret address in iCal format</b>.</li>
-        <li>Paste it above, named after the class. Repeat for each class.</li>
+        <li><button type="button" id="copyScript" style="font:600 13px var(--body);padding:4px 10px;border-radius:6px;border:1px solid var(--ink);background:var(--ink);color:var(--bg);cursor:pointer">Copy the script</button> <span id="copied" style="font-size:13px;color:var(--good)"></span></li>
+        <li>Open <b>script.google.com</b> with your Ecolint account → <b>New project</b>. Delete what's there and paste.</li>
+        <li>Change <code>TOKEN</code> at the top to a long random string (30+ letters and numbers).</li>
+        <li>Left sidebar: <b>Services (+)</b> → <b>Google Classroom API</b> → Add.</li>
+        <li>Pick <b>test</b> at the top and click <b>Run</b>. Allow access. The log shows how many assignments it found.</li>
+        <li><b>Deploy → New deployment → Web app</b>. Execute as: <b>Me</b>. Who has access: <b>Anyone</b>.</li>
+        <li>Copy the Web app URL, add <code>?token=</code> followed by your TOKEN to the end, paste it above and name it <b>Classroom</b>.</li>
       </ol>
-      <p>If there's no secret address, Ecolint's Google admin has switched it off. Tell Claude and we'll use another route.</p>
+      <p>If Google won't let you choose "Anyone", or blocks the Classroom API, tell Claude what it says: Ecolint may restrict scripts, and there's another route.</p>
     </details>
     <details>
       <summary>Kognity</summary>
@@ -140,6 +144,10 @@ document.getElementById("list").addEventListener("click", async e => {
   const b = e.target.closest("[data-rm]"); if (!b) return;
   if (b.classList.contains("armed")) { await invoke("calendar_feed", { action: "remove", id: b.dataset.rm }); load(); }
   else { b.classList.add("armed"); b.textContent = "Click again to remove"; setTimeout(() => { b.classList.remove("armed"); b.textContent = "Remove"; }, 2500); }
+});
+document.getElementById("copyScript").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText(await invoke("classroom_script")); document.getElementById("copied").textContent = "Copied"; }
+  catch (err) { document.getElementById("copied").textContent = "Couldn't copy: " + err; }
 });
 listen("calendar", load);
 load();

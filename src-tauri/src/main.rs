@@ -181,6 +181,9 @@ struct CalEvent {
     utc_ms: Option<i64>,
     local: Option<String>,
     date: Option<String>,
+    /// the source says it's finished (e.g. turned in on Classroom)
+    #[serde(default)]
+    completed: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -700,6 +703,7 @@ fn fetch_feed(url: &str, name: &str) -> Result<Vec<ics::Item>, String> {
                 description: r.detail,
                 url: url.to_string(),
                 when: ics::When::Date(r.date),
+                completed: false,
             })
             .collect());
     }
@@ -756,6 +760,7 @@ fn refresh_calendars(app: &AppHandle) {
                         ics::When::None => continue,
                     };
                     events.push(CalEvent {
+                        completed: it.completed,
                         feed: f.id.clone(),
                         uid: it.uid,
                         title: it.title,
@@ -2144,6 +2149,12 @@ fn calendar_feed(
     Ok(())
 }
 
+/// The Google Apps Script that turns Classroom into a calendar feed (for the Copy button).
+#[tauri::command]
+fn classroom_script() -> &'static str {
+    include_str!("../../tools/classroom-feed.gs")
+}
+
 #[tauri::command]
 fn toggle_done(app: AppHandle, uid: String) -> bool {
     let st = app.state::<AppState>();
@@ -2740,7 +2751,8 @@ fn main() {
             space_menu,
             calendar_data,
             calendar_feed,
-            toggle_done
+            toggle_done,
+            classroom_script
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");
