@@ -40,6 +40,9 @@ h2 { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: v
 .tile span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .empty { color: var(--muted); font-size: 14px; padding: 12px 0; }
 
+.wsline { margin-top: -20px; font-size: 14px; color: var(--muted); }
+.wsline b { color: var(--accent); }
+.wsline .keys { float: right; font-size: 12px; }
 .study { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px; border-radius: 12px; background: var(--surface);
   border: 1px solid var(--line); border-left: 3px solid var(--accent); text-decoration: none; color: var(--ink); }
 .study b { display: block; font-size: 16px; }
@@ -59,6 +62,8 @@ footer a { color: var(--muted); }
   <div class="clock">
     <div class="time" id="time">--:--</div>
     <div class="date" id="date"></div>
+  </div>
+  <div class="wsline"><b id="wsName">Study</b> workspace · <span id="wsNote"></span> <span class="keys">⌥⌘1 Study · ⌥⌘2 Life</span>
   </div>
 
   <form class="search" id="search">
@@ -119,6 +124,9 @@ function ago(ms) {
 
 async function load() {
   const d = await invoke("home_data");
+  if (d.accent) document.documentElement.style.setProperty("--accent", d.accent);
+  document.getElementById("wsName").textContent = d.workspace === "life" ? "Life" : "Study";
+  document.getElementById("wsNote").textContent = d.workspace === "life" ? "Anything goes here." : d.focusBlock ? "Distracting sites are blocked here." : "Distraction blocking is off.";
   document.getElementById("top").innerHTML = d.top.length ? d.top.map(t => tile(t.url, t.display)).join("")
     : `<div class="empty">Sites you visit often will show up here.</div>`;
   document.getElementById("bmSection").hidden = !d.bookmarks.length;

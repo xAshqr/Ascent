@@ -32,6 +32,12 @@ Builds Ascent.app and copies it to Applications. Run this again after each updat
 | ⌘1–9 | Jump to tab (⌘9 = last) |
 | ⌘P | Print |
 | ⌘⇧T | Reopen last closed tab |
+| ⌥⌘S | Split view with the previous tab |
+| ⌥⌘V | Vertical tabs on/off |
+| ⇧⌘L | Claude side panel |
+| ⌥⌘1 / ⌥⌘2 | Study / Life workspace |
+
+Appearance (light/dark/auto) and accent colour are in the View menu. Distraction blocking for the Study workspace is in the Workspace menu.
 | ⌘⇧] / ⌘⇧[ | Next / previous tab |
 
 ## Where data lives

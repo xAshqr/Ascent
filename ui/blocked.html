@@ -38,7 +38,14 @@ const params = new URLSearchParams(location.search);
 const url = params.get("url") || "", kind = params.get("kind") || "phishing";
 let host = url; try { host = new URL(url).hostname; } catch {}
 document.getElementById("host").textContent = host;
-if (kind === "malware") {
+if (kind === "focus") {
+  document.title = "Blocked in Study";
+  document.getElementById("title").textContent = "Not now, you're in Study";
+  document.getElementById("why").textContent = "This site is on your distraction list while the Study workspace is open. Switch to Life (⌥⌘2) for it, or open it anyway if it's for school.";
+  document.querySelector("small").textContent = "Distraction blocking can be turned off in the Workspace menu. Opening anyway allows this site until Ascent quits.";
+  document.documentElement.style.setProperty("--accent", "#5a636d");
+  document.querySelector("svg").innerHTML = '<circle cx="24" cy="24" r="18" fill="none" stroke="currentColor" stroke-width="3"/><path d="M24 14v11l7 5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>';
+} else if (kind === "malware") {
   document.getElementById("title").textContent = "This site may install malware";
   document.getElementById("why").textContent = "It's listed for spreading harmful downloads. Opening it could put viruses or spyware on your Mac.";
 } else {

@@ -1,9 +1,11 @@
-// Ascent, Phase 1: a browser shell.
-// One window. A local "ui" webview draws tabs + toolbar along the top;
-// every tab is its own child webview filling the space below it.
+// Ascent: a personal study browser.
+// One window. A local "ui" webview fills it and draws the tab strip or sidebar and the toolbar;
+// every tab is its own webview placed on top, in the rectangles from geometry.rs.
+// An optional "panel" webview (Claude) sits on the right.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod geometry;
 mod protection;
 mod suggest;
 
@@ -19,16 +21,15 @@ use tauri::{
     menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
     webview::{DownloadEvent, NewWindowResponse, PageLoadEvent, WebviewBuilder},
     window::WindowBuilder,
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Url, WebviewUrl, WindowEvent,
+    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Theme, Url, WebviewUrl, WindowEvent,
 };
 
-/// Height of the tab strip + toolbar, in logical pixels. Must match ui/index.html.
-const CHROME_H: f64 = 80.0;
 const SEARCH: &str = "https://www.google.com/search";
 /// Identify as Safari on Mac so Google Docs and others don't flag an "unsupported browser".
 #[cfg(target_os = "macos")]
 const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const START_PAGE: &str = "start.html";
+const PANEL_URL: &str = "https://claude.ai/new";
 const MAX_HISTORY: usize = 3000;
 /// Where Ascent's own pages are served from.
 #[cfg(windows)]
@@ -37,6 +38,15 @@ const LOCAL_ORIGIN: &str = "http://tauri.localhost";
 const LOCAL_ORIGIN: &str = "tauri://localhost";
 /// Refresh the phishing/malware lists after this long.
 const LIST_MAX_AGE: Duration = Duration::from_secs(12 * 3600);
+const WORKSPACES: &[&str] = &["study", "life"];
+const ACCENTS: &[(&str, &str, &str)] = &[
+    ("accent_red", "Swiss Red", "#d52b1e"),
+    ("accent_blue", "Glacier Blue", "#2f6fd6"),
+    ("accent_green", "Pine Green", "#2c7a4b"),
+    ("accent_violet", "Violet", "#7a4bd6"),
+    ("accent_amber", "Amber", "#c7781a"),
+    ("accent_graphite", "Graphite", "#4a525c"),
+];
 
 // ---------- state ----------
 
@@ -46,15 +56,50 @@ struct Tab {
     url: String,
     title: String,
     loading: bool,
+    workspace: String,
 }
 
-#[derive(Default)]
 struct Browser {
     tabs: Vec<Tab>,
     active: Option<u32>,
+    /// The tab shown before the current one, for pairing into split view
+    previous: Option<u32>,
+    split: Option<(u32, u32)>,
+    workspace: String,
+    /// Last active tab per workspace
+    last_in: HashMap<String, u32>,
     next_id: u32,
-    /// Recently closed tabs, newest last, for Cmd+Shift+T
-    closed: Vec<String>,
+    /// Recently closed tabs (url, workspace), newest last, for Cmd+Shift+T
+    closed: Vec<(String, String)>,
+}
+
+impl Default for Browser {
+    fn default() -> Self {
+        Browser {
+            tabs: Vec::new(),
+            active: None,
+            previous: None,
+            split: None,
+            workspace: "study".into(),
+            last_in: HashMap::new(),
+            next_id: 0,
+            closed: Vec::new(),
+        }
+    }
+}
+
+impl Browser {
+    fn visible(&self) -> impl Iterator<Item = &Tab> + '_ {
+        self.tabs
+            .iter()
+            .filter(move |t| t.workspace == self.workspace)
+    }
+    /// The split pair, if the active tab is part of it
+    fn showing_split(&self) -> Option<(u32, u32)> {
+        let (a, b) = self.split?;
+        let act = self.active?;
+        (act == a || act == b).then_some((a, b))
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -74,6 +119,44 @@ struct Download {
     state: String,
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Prefs {
+    /// "auto", "light" or "dark"
+    theme: String,
+    accent: String,
+    vertical_tabs: bool,
+    panel_open: bool,
+    /// Block distracting sites in the Study workspace
+    focus_block: bool,
+    distractions: Vec<String>,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs {
+            theme: "auto".into(),
+            accent: "#d52b1e".into(),
+            vertical_tabs: false,
+            panel_open: false,
+            focus_block: true,
+            distractions: [
+                "instagram.com",
+                "tiktok.com",
+                "reddit.com",
+                "x.com",
+                "twitter.com",
+                "facebook.com",
+                "netflix.com",
+                "twitch.tv",
+            ]
+            .iter()
+            .map(|s| s.to_string())
+            .collect(),
+        }
+    }
+}
+
 #[derive(Default, Serialize, Deserialize)]
 struct Store {
     bookmarks: Vec<Entry>,
@@ -84,7 +167,13 @@ struct Store {
     #[serde(default)]
     session: Vec<String>,
     #[serde(default)]
+    session_ws: Vec<String>,
+    #[serde(default)]
     session_active: usize,
+    #[serde(default)]
+    workspace: Option<String>,
+    #[serde(default)]
+    prefs: Prefs,
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -109,6 +198,10 @@ struct Snapshot {
     tabs: Vec<Tab>,
     active: Option<u32>,
     bookmarked: bool,
+    workspace: String,
+    split: Option<(u32, u32)>,
+    prefs: Prefs,
+    geometry: geometry::Geometry,
 }
 
 fn now_ms() -> u64 {
@@ -122,18 +215,22 @@ fn label(id: u32) -> String {
     format!("tab-{id}")
 }
 
-/// A readable tab name from a URL: the host without "www.", or "New tab" for local pages.
+/// A readable tab name from a URL: the host without "www.", or a name for Ascent's own pages.
 fn short_title(url: &str) -> String {
     match Url::parse(url) {
-        Ok(u) if u.scheme() == "http" || u.scheme() == "https" => u
-            .host_str()
-            .unwrap_or("")
-            .trim_start_matches("www.")
-            .to_string(),
-        Ok(u) if u.path().ends_with("library.html") => "Library".into(),
-        Ok(u) if u.path().ends_with("downloads.html") => "Downloads".into(),
-        Ok(u) if u.path().ends_with("blocked.html") => "Blocked".into(),
-        Ok(u) if u.path().ends_with("tests.html") => "Phase 1 tests".into(),
+        Ok(u)
+            if (u.scheme() == "http" || u.scheme() == "https")
+                && u.host_str() != Some("tauri.localhost") =>
+        {
+            u.host_str()
+                .unwrap_or("")
+                .trim_start_matches("www.")
+                .to_string()
+        }
+        _ if url.contains("library.html") => "Library".into(),
+        _ if url.contains("downloads.html") => "Downloads".into(),
+        _ if url.contains("blocked.html") => "Blocked".into(),
+        _ if url.contains("tests.html") => "Phase 1 tests".into(),
         _ => "New tab".into(),
     }
 }
@@ -167,6 +264,13 @@ fn is_auth_popup(url: &Url) -> bool {
         || path.contains("/authorize")
 }
 
+/// Is this host (or a parent domain) on the distraction list?
+fn is_distraction(host: &str, list: &[String]) -> bool {
+    let host = host.trim_start_matches("www.");
+    list.iter()
+        .any(|d| host == d || host.ends_with(&format!(".{d}")))
+}
+
 /// "file.pdf" -> "file (1).pdf" if it already exists, because macOS refuses to overwrite.
 fn unique_path(dir: &std::path::Path, name: &str) -> PathBuf {
     let first = dir.join(name);
@@ -198,7 +302,39 @@ fn save_store(state: &AppState) {
     }
 }
 
+fn prefs(app: &AppHandle) -> Prefs {
+    app.state::<AppState>().store.lock().unwrap().prefs.clone()
+}
+
+fn update_prefs(app: &AppHandle, f: impl FnOnce(&mut Prefs)) {
+    let st = app.state::<AppState>();
+    f(&mut st.store.lock().unwrap().prefs);
+    save_store(&st);
+}
+
+fn window_geometry(app: &AppHandle) -> geometry::Geometry {
+    let p = prefs(app);
+    let split = app
+        .state::<AppState>()
+        .browser
+        .lock()
+        .unwrap()
+        .showing_split()
+        .is_some();
+    let (w, h) = app
+        .get_window("main")
+        .and_then(|win| {
+            let size = win.inner_size().ok()?;
+            let scale = win.scale_factor().ok()?;
+            let s = size.to_logical::<f64>(scale);
+            Some((s.width, s.height))
+        })
+        .unwrap_or((1280.0, 820.0));
+    geometry::compute(w, h, p.vertical_tabs, p.panel_open, split)
+}
+
 fn snapshot(app: &AppHandle) -> Snapshot {
+    let geometry = window_geometry(app);
     let st = app.state::<AppState>();
     let b = st.browser.lock().unwrap();
     let active_url = b
@@ -206,18 +342,16 @@ fn snapshot(app: &AppHandle) -> Snapshot {
         .and_then(|id| b.tabs.iter().find(|t| t.id == id))
         .map(|t| t.url.clone())
         .unwrap_or_default();
-    let bookmarked = !active_url.is_empty()
-        && st
-            .store
-            .lock()
-            .unwrap()
-            .bookmarks
-            .iter()
-            .any(|e| e.url == active_url);
+    let s = st.store.lock().unwrap();
+    let bookmarked = !active_url.is_empty() && s.bookmarks.iter().any(|e| e.url == active_url);
     Snapshot {
         tabs: b.tabs.clone(),
         active: b.active,
         bookmarked,
+        workspace: b.workspace.clone(),
+        split: b.split,
+        prefs: s.prefs.clone(),
+        geometry,
     }
 }
 
@@ -230,26 +364,28 @@ fn emit_state(app: &AppHandle) {
 /// Remembers open tabs so they come back after quitting.
 fn persist_session(app: &AppHandle) {
     let st = app.state::<AppState>();
-    let (urls, active) = {
+    let (urls, wss, active, ws) = {
         let b = st.browser.lock().unwrap();
-        let urls: Vec<String> = b
-            .tabs
-            .iter()
-            .map(|t| t.url.clone())
-            .filter(|u| !u.is_empty())
-            .collect();
-        let active = b
-            .tabs
+        let kept: Vec<&Tab> = b.tabs.iter().filter(|t| !t.url.is_empty()).collect();
+        let urls: Vec<String> = kept.iter().map(|t| t.url.clone()).collect();
+        let wss: Vec<String> = kept.iter().map(|t| t.workspace.clone()).collect();
+        let active = kept
             .iter()
             .position(|t| Some(t.id) == b.active)
             .unwrap_or(0);
-        (urls, active)
+        (urls, wss, active, b.workspace.clone())
     };
     let changed = {
         let mut s = st.store.lock().unwrap();
-        if s.session != urls || s.session_active != active {
+        if s.session != urls
+            || s.session_ws != wss
+            || s.session_active != active
+            || s.workspace.as_deref() != Some(ws.as_str())
+        {
             s.session = urls;
+            s.session_ws = wss;
             s.session_active = active;
+            s.workspace = Some(ws);
             true
         } else {
             false
@@ -281,7 +417,20 @@ fn restore_target(u: &str) -> WebviewUrl {
     WebviewUrl::App(START_PAGE.into())
 }
 
-// ---------- phishing and malware protection ----------
+// ---------- appearance ----------
+
+fn apply_theme(app: &AppHandle) {
+    let theme = match prefs(app).theme.as_str() {
+        "light" => Some(Theme::Light),
+        "dark" => Some(Theme::Dark),
+        _ => None,
+    };
+    if let Some(win) = app.get_window("main") {
+        let _ = win.set_theme(theme);
+    }
+}
+
+// ---------- phishing, malware and focus protection ----------
 
 fn blocked_page(url: &Url, kind: &str) -> Option<Url> {
     Url::parse_with_params(
@@ -289,6 +438,36 @@ fn blocked_page(url: &Url, kind: &str) -> Option<Url> {
         &[("url", url.as_str()), ("kind", kind)],
     )
     .ok()
+}
+
+/// Why this navigation should be stopped, if at all: "phishing", "malware" or "focus".
+fn block_reason(app: &AppHandle, tab: Option<u32>, url: &Url) -> Option<&'static str> {
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return None;
+    }
+    let host = url.host_str()?;
+    let st = app.state::<AppState>();
+    if st.allowed.lock().unwrap().contains(host) {
+        return None;
+    }
+    if let Some(kind) = protection::lookup(&st.blocklist.read().unwrap(), host) {
+        return Some(kind);
+    }
+    let in_study = tab.is_some_and(|id| {
+        st.browser
+            .lock()
+            .unwrap()
+            .tabs
+            .iter()
+            .any(|t| t.id == id && t.workspace == "study")
+    });
+    if in_study {
+        let p = prefs(app);
+        if p.focus_block && is_distraction(host, &p.distractions) {
+            return Some("focus");
+        }
+    }
+    None
 }
 
 fn apply_lists(app: &AppHandle, lists: &[(&'static str, String)], updated: u64, status: &str) {
@@ -359,7 +538,6 @@ fn protection_loop(app: AppHandle) {
                         fresh.push((*kind, t));
                     }
                     None => {
-                        // keep the cached copy of this list if the download failed
                         if let Some(c) = cached.iter().find(|(k, _)| k == kind) {
                             fresh.push(c.clone());
                         }
@@ -391,40 +569,81 @@ fn protection_loop(app: AppHandle) {
 
 // ---------- layout ----------
 
-/// Puts the chrome at the top and the active tab below it; hides the other tabs.
+/// Places the ui under everything, the visible tab(s) and the panel on top; hides the rest.
 fn layout(app: &AppHandle) {
-    let Some(window) = app.get_window("main") else {
-        return;
-    };
-    let (Ok(size), Ok(scale)) = (window.inner_size(), window.scale_factor()) else {
-        return;
-    };
-    let size = size.to_logical::<f64>(scale);
+    let g = window_geometry(app);
     if let Some(ui) = app.get_webview("ui") {
         let _ = ui.set_position(LogicalPosition::new(0.0, 0.0));
-        let _ = ui.set_size(LogicalSize::new(size.width, CHROME_H));
+        let _ = ui.set_size(LogicalSize::new(g.width, g.height));
     }
     let st = app.state::<AppState>();
     let b = st.browser.lock().unwrap();
+    let shown: Vec<u32> = match b.showing_split() {
+        Some((l, r)) if g.panes.len() == 2 => vec![l, r],
+        _ => b.active.into_iter().collect(),
+    };
     for t in &b.tabs {
         if let Some(wv) = app.get_webview(&label(t.id)) {
-            if Some(t.id) == b.active {
-                let _ = wv.set_position(LogicalPosition::new(0.0, CHROME_H));
-                let _ = wv.set_size(LogicalSize::new(
-                    size.width,
-                    (size.height - CHROME_H).max(0.0),
-                ));
-                let _ = wv.show();
-            } else {
-                let _ = wv.hide();
+            match shown.iter().position(|id| *id == t.id) {
+                Some(i) => {
+                    let r = g.panes[i.min(g.panes.len() - 1)];
+                    let _ = wv.set_position(LogicalPosition::new(r.x, r.y));
+                    let _ = wv.set_size(LogicalSize::new(r.w, r.h));
+                    let _ = wv.show();
+                }
+                None => {
+                    let _ = wv.hide();
+                }
+            }
+        }
+    }
+    drop(b);
+    if let Some(panel) = app.get_webview("panel") {
+        match g.panel {
+            Some(r) => {
+                let _ = panel.set_position(LogicalPosition::new(r.x, r.y));
+                let _ = panel.set_size(LogicalSize::new(r.w, r.h));
+                let _ = panel.show();
+            }
+            None => {
+                let _ = panel.hide();
             }
         }
     }
 }
 
+/// Re-layout and tell the ui. Call after anything that changes what's on screen.
+fn refresh(app: &AppHandle) {
+    layout(app);
+    emit_state(app);
+}
+
 // ---------- tabs ----------
 
+fn handle_new_window(app: &AppHandle, url: Url, workspace: Option<String>) -> NewWindowResponse {
+    // Sign-in popups ("Continue with Google") talk back to the page that opened them,
+    // so they get a real popup window instead of a tab.
+    if is_auth_popup(&url) {
+        println!("[popup] allowing sign-in window: {url}");
+        return NewWindowResponse::Allow;
+    }
+    let h = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let _ = open_tab_in(&h, WebviewUrl::External(url), workspace);
+    });
+    NewWindowResponse::Deny
+}
+
 fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
+    open_tab_in(app, target, None)
+}
+
+/// Opens a tab in the given workspace (default: the current one) and shows it.
+fn open_tab_in(
+    app: &AppHandle,
+    target: WebviewUrl,
+    workspace: Option<String>,
+) -> Result<u32, String> {
     let initial_url = match &target {
         WebviewUrl::External(u) => u.to_string(),
         WebviewUrl::App(p) => p.to_string_lossy().to_string(),
@@ -435,13 +654,14 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
         let mut b = st.browser.lock().unwrap();
         b.next_id += 1;
         let id = b.next_id;
+        let ws = workspace.unwrap_or_else(|| b.workspace.clone());
         b.tabs.push(Tab {
             id,
             title: short_title(&initial_url),
             url: initial_url,
             loading: true,
+            workspace: ws,
         });
-        b.active = Some(id);
         id
     };
     let window = app.get_window("main").ok_or("main window missing")?;
@@ -449,22 +669,11 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
     let new_window_app = app.clone();
     let nav_app = app.clone();
     let builder = WebviewBuilder::new(label(id), target)
-        // Phishing and malware check before every page loads
+        // Phishing, malware and Study-focus check before every page loads
         .on_navigation(move |url| {
-            if url.scheme() != "http" && url.scheme() != "https" {
-                return true;
-            }
-            let Some(host) = url.host_str() else {
-                return true;
-            };
-            let st = nav_app.state::<AppState>();
-            if st.allowed.lock().unwrap().contains(host) {
-                return true;
-            }
-            let hit = protection::lookup(&st.blocklist.read().unwrap(), host);
-            match hit.and_then(|kind| blocked_page(url, kind)) {
+            match block_reason(&nav_app, Some(id), url).and_then(|k| blocked_page(url, k)) {
                 Some(page) => {
-                    println!("[protection] blocked {host}");
+                    println!("[protection] blocked {url}");
                     let h = nav_app.clone();
                     let _ = nav_app.run_on_main_thread(move || {
                         if let Some(wv) = h.get_webview(&label(id)) {
@@ -478,17 +687,16 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
         })
         // Links and buttons that open a new tab or window (target=_blank, "open in new tab")
         .on_new_window(move |url, _features| {
-            // Sign-in popups ("Continue with Google") talk back to the page that opened them,
-            // so they get a real popup window instead of a tab.
-            if is_auth_popup(&url) {
-                println!("[popup] allowing sign-in window: {url}");
-                return NewWindowResponse::Allow;
-            }
-            let h = new_window_app.clone();
-            let _ = new_window_app.run_on_main_thread(move || {
-                let _ = open_tab(&h, WebviewUrl::External(url));
-            });
-            NewWindowResponse::Deny
+            let ws = new_window_app
+                .state::<AppState>()
+                .browser
+                .lock()
+                .unwrap()
+                .tabs
+                .iter()
+                .find(|t| t.id == id)
+                .map(|t| t.workspace.clone());
+            handle_new_window(&new_window_app, url, ws)
         })
         .on_page_load(move |wv, payload| {
             let app = wv.app_handle().clone();
@@ -609,15 +817,11 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
     window
         .add_child(
             builder,
-            LogicalPosition::new(0.0, CHROME_H),
+            LogicalPosition::new(0.0, 80.0),
             LogicalSize::new(800.0, 600.0),
         )
         .map_err(|e| e.to_string())?;
-    layout(app);
-    emit_state(app);
-    if let Some(wv) = app.get_webview(&label(id)) {
-        let _ = wv.set_focus();
-    }
+    activate(app, id);
     Ok(id)
 }
 
@@ -626,24 +830,34 @@ fn active_webview(app: &AppHandle) -> Option<tauri::Webview> {
     app.get_webview(&label(id))
 }
 
+/// Shows a tab (switching to its workspace if needed) and focuses it.
 fn activate(app: &AppHandle, id: u32) {
     {
         let st = app.state::<AppState>();
         let mut b = st.browser.lock().unwrap();
-        if !b.tabs.iter().any(|t| t.id == id) {
+        let Some(ws) = b
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.workspace.clone())
+        else {
             return;
+        };
+        if b.active != Some(id) {
+            b.previous = b.active;
         }
         b.active = Some(id);
+        b.workspace = ws.clone();
+        b.last_in.insert(ws, id);
     }
-    layout(app);
-    emit_state(app);
+    refresh(app);
     if let Some(wv) = app.get_webview(&label(id)) {
         let _ = wv.set_focus();
     }
 }
 
 fn close(app: &AppHandle, id: u32) {
-    let next = {
+    let (next, ws) = {
         let st = app.state::<AppState>();
         let mut b = st.browser.lock().unwrap();
         let Some(pos) = b.tabs.iter().position(|t| t.id == id) else {
@@ -651,14 +865,39 @@ fn close(app: &AppHandle, id: u32) {
         };
         let gone = b.tabs.remove(pos);
         if !gone.url.is_empty() && !gone.url.contains("blocked.html") {
-            b.closed.push(gone.url);
+            b.closed.push((gone.url.clone(), gone.workspace.clone()));
             let extra = b.closed.len().saturating_sub(25);
             b.closed.drain(0..extra);
         }
-        if b.active == Some(id) {
-            b.active = b.tabs.get(pos).or_else(|| b.tabs.last()).map(|t| t.id);
+        if let Some((l, r)) = b.split {
+            if l == id || r == id {
+                b.split = None;
+            }
         }
-        b.active
+        if b.previous == Some(id) {
+            b.previous = None;
+        }
+        let ws = gone.workspace;
+        let next = if b.active == Some(id) {
+            // neighbour in the same workspace
+            let same: Vec<u32> = b
+                .tabs
+                .iter()
+                .filter(|t| t.workspace == ws)
+                .map(|t| t.id)
+                .collect();
+            let before = b.tabs[..pos.min(b.tabs.len())]
+                .iter()
+                .filter(|t| t.workspace == ws)
+                .count();
+            same.get(before).or_else(|| same.last()).copied()
+        } else {
+            b.active
+        };
+        if next.is_none() || b.active == Some(id) {
+            b.active = None;
+        }
+        (next, ws)
     };
     if let Some(wv) = app.get_webview(&label(id)) {
         let _ = wv.close();
@@ -666,27 +905,118 @@ fn close(app: &AppHandle, id: u32) {
     match next {
         Some(n) => activate(app, n),
         None => {
-            let _ = open_tab(app, WebviewUrl::App(START_PAGE.into()));
+            let _ = open_tab_in(app, WebviewUrl::App(START_PAGE.into()), Some(ws));
         }
     }
 }
 
+/// Next/previous tab within the current workspace.
 fn cycle(app: &AppHandle, step: i32) {
-    let st = app.state::<AppState>();
     let target = {
+        let st = app.state::<AppState>();
         let b = st.browser.lock().unwrap();
-        let n = b.tabs.len() as i32;
-        if n == 0 {
+        let ids: Vec<u32> = b.visible().map(|t| t.id).collect();
+        if ids.is_empty() {
             return;
         }
-        let cur = b
-            .tabs
-            .iter()
-            .position(|t| Some(t.id) == b.active)
-            .unwrap_or(0) as i32;
-        b.tabs[((cur + step).rem_euclid(n)) as usize].id
+        let cur = ids.iter().position(|id| Some(*id) == b.active).unwrap_or(0) as i32;
+        ids[((cur + step).rem_euclid(ids.len() as i32)) as usize]
     };
     activate(app, target);
+}
+
+fn switch_workspace(app: &AppHandle, ws: &str) {
+    if !WORKSPACES.contains(&ws) {
+        return;
+    }
+    let target = {
+        let st = app.state::<AppState>();
+        let b = st.browser.lock().unwrap();
+        b.last_in
+            .get(ws)
+            .copied()
+            .filter(|id| b.tabs.iter().any(|t| t.id == *id))
+            .or_else(|| b.tabs.iter().find(|t| t.workspace == ws).map(|t| t.id))
+    };
+    match target {
+        Some(id) => activate(app, id),
+        None => {
+            let _ = open_tab_in(
+                app,
+                WebviewUrl::App(START_PAGE.into()),
+                Some(ws.to_string()),
+            );
+        }
+    }
+    let _ = app.emit_to(
+        "ui",
+        "toast",
+        if ws == "study" {
+            "Study workspace"
+        } else {
+            "Life workspace"
+        },
+    );
+}
+
+/// Split the current tab with the previous one, or unsplit.
+fn toggle_split(app: &AppHandle) {
+    let msg = {
+        let st = app.state::<AppState>();
+        let mut b = st.browser.lock().unwrap();
+        if b.showing_split().is_some() {
+            b.split = None;
+            None
+        } else {
+            let act = b.active;
+            let ws = b.workspace.clone();
+            let partner = b
+                .previous
+                .filter(|p| {
+                    Some(*p) != act && b.tabs.iter().any(|t| t.id == *p && t.workspace == ws)
+                })
+                .or_else(|| b.visible().map(|t| t.id).find(|id| Some(*id) != act));
+            match (act, partner) {
+                (Some(a), Some(p)) => {
+                    // keep tab-strip order: left pane is the earlier tab
+                    let ia = b.tabs.iter().position(|t| t.id == a).unwrap_or(0);
+                    let ip = b.tabs.iter().position(|t| t.id == p).unwrap_or(0);
+                    b.split = Some(if ip < ia { (p, a) } else { (a, p) });
+                    None
+                }
+                _ => Some("Open another tab to split with"),
+            }
+        }
+    };
+    if let Some(m) = msg {
+        let _ = app.emit_to("ui", "toast", m);
+    }
+    refresh(app);
+}
+
+fn toggle_panel(app: &AppHandle) {
+    let open = !prefs(app).panel_open;
+    update_prefs(app, |p| p.panel_open = open);
+    if open && app.get_webview("panel").is_none() {
+        if let (Some(window), Ok(url)) = (app.get_window("main"), Url::parse(PANEL_URL)) {
+            let new_window_app = app.clone();
+            let builder = WebviewBuilder::new("panel", WebviewUrl::External(url))
+                .on_new_window(move |url, _| handle_new_window(&new_window_app, url, None));
+            #[cfg(target_os = "macos")]
+            let builder = builder.user_agent(SAFARI_UA);
+            let _ = window.add_child(
+                builder,
+                LogicalPosition::new(0.0, 80.0),
+                LogicalSize::new(geometry::PANEL_W, 600.0),
+            );
+        }
+    }
+    refresh(app);
+    if open {
+        if let Some(p) = app.get_webview("panel") {
+            let _ = p.set_focus();
+        }
+    }
 }
 
 fn focus_address(app: &AppHandle) {
@@ -722,6 +1052,26 @@ fn toggle_bookmark_active(app: &AppHandle) -> bool {
     save_store(&st);
     emit_state(app);
     now_marked
+}
+
+/// Focuses an open tab showing one of Ascent's pages, or opens it.
+fn open_app_page(app: &AppHandle, page: &str) {
+    let existing = {
+        let st = app.state::<AppState>();
+        let b = st.browser.lock().unwrap();
+        b.visible().find(|t| t.url.contains(page)).map(|t| t.id)
+    };
+    match existing {
+        Some(id) => {
+            activate(app, id);
+            if let Some(wv) = app.get_webview(&label(id)) {
+                let _ = wv.eval("location.reload()");
+            }
+        }
+        None => {
+            let _ = open_tab(app, WebviewUrl::App(page.into()));
+        }
+    }
 }
 
 // ---------- commands (called from ui/*.html) ----------
@@ -869,6 +1219,11 @@ fn clear_downloads(app: AppHandle) {
 }
 
 #[tauri::command]
+fn show_downloads(app: AppHandle) {
+    open_app_page(&app, "downloads.html");
+}
+
+#[tauri::command]
 fn suggest(app: AppHandle, input: String) -> Vec<serde_json::Value> {
     let st = app.state::<AppState>();
     let s = st.store.lock().unwrap();
@@ -884,6 +1239,7 @@ fn suggest(app: AppHandle, input: String) -> Vec<serde_json::Value> {
 fn home_data(app: AppHandle) -> serde_json::Value {
     let st = app.state::<AppState>();
     let protection = st.protection.lock().unwrap().clone();
+    let workspace = st.browser.lock().unwrap().workspace.clone();
     let s = st.store.lock().unwrap();
     let hist: Vec<(&str, u64)> = s.history.iter().map(|e| (e.url.as_str(), e.at)).collect();
     let bms: Vec<&str> = s.bookmarks.iter().map(|e| e.url.as_str()).collect();
@@ -892,7 +1248,14 @@ fn home_data(app: AppHandle) -> serde_json::Value {
         .map(|x| serde_json::json!({ "url": x.url, "display": x.display }))
         .collect();
     let bookmarks: Vec<&Entry> = s.bookmarks.iter().rev().take(12).collect();
-    serde_json::json!({ "top": top, "bookmarks": bookmarks, "protection": protection })
+    serde_json::json!({
+        "top": top,
+        "bookmarks": bookmarks,
+        "protection": protection,
+        "workspace": workspace,
+        "accent": s.prefs.accent,
+        "focusBlock": s.prefs.focus_block
+    })
 }
 
 /// "Open anyway" on the blocked page: allow this site until Ascent quits.
@@ -907,31 +1270,18 @@ fn allow_site(app: AppHandle, url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// Toolbar and sidebar actions: workspaces, split, panel, vertical tabs.
 #[tauri::command]
-fn show_downloads(app: AppHandle) {
-    open_downloads_tab(&app);
-}
-
-/// Focuses an open Downloads tab, or opens one.
-fn open_downloads_tab(app: &AppHandle) {
-    let existing = {
-        let st = app.state::<AppState>();
-        let b = st.browser.lock().unwrap();
-        b.tabs
-            .iter()
-            .find(|t| t.url.ends_with("downloads.html"))
-            .map(|t| t.id)
-    };
-    match existing {
-        Some(id) => {
-            activate(app, id);
-            if let Some(wv) = app.get_webview(&label(id)) {
-                let _ = wv.eval("location.reload()");
-            }
+fn ui_action(app: AppHandle, action: String) {
+    match action.as_str() {
+        "study" | "life" => switch_workspace(&app, &action),
+        "split" => toggle_split(&app),
+        "panel" => toggle_panel(&app),
+        "vertical" => {
+            update_prefs(&app, |p| p.vertical_tabs = !p.vertical_tabs);
+            refresh(&app);
         }
-        None => {
-            let _ = open_tab(app, WebviewUrl::App("downloads.html".into()));
-        }
+        _ => {}
     }
 }
 
@@ -943,6 +1293,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             .accelerator(accel)
             .build(app)
     };
+    let plain = |id: &str, text: &str| MenuItemBuilder::with_id(id, text).build(app);
 
     let app_menu = SubmenuBuilder::new(app, "Ascent")
         .about(None)
@@ -970,8 +1321,29 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .paste()
         .select_all()
         .build()?;
+    let mut accent_menu = SubmenuBuilder::new(app, "Accent Colour");
+    for (id, name, _) in ACCENTS {
+        accent_menu = accent_menu.item(&plain(*id, *name)?);
+    }
+    let appearance = SubmenuBuilder::new(app, "Appearance")
+        .item(&plain("theme_auto", "Match System")?)
+        .item(&plain("theme_light", "Light")?)
+        .item(&plain("theme_dark", "Dark")?)
+        .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("reload", "Reload Page", "CmdOrCtrl+R")?)
+        .separator()
+        .item(&item(
+            "split",
+            "Split View with Previous Tab",
+            "Alt+CmdOrCtrl+S",
+        )?)
+        .item(&item("vertical", "Vertical Tabs", "Alt+CmdOrCtrl+V")?)
+        .item(&item("panel", "Claude Side Panel", "Shift+CmdOrCtrl+L")?)
+        .separator()
+        .item(&appearance)
+        .item(&accent_menu.build()?)
+        .separator()
         .item(&item(
             "show_downloads",
             "Show Downloads",
@@ -987,7 +1359,6 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             "Reopen Last Closed Tab",
             "CmdOrCtrl+Shift+T",
         )?)
-        .separator()
         .item(&item("show_library", "Show All History", "CmdOrCtrl+Y")?)
         .build()?;
     let bookmarks = SubmenuBuilder::new(app, "Bookmarks")
@@ -996,6 +1367,15 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             "show_bookmarks",
             "Show Bookmarks",
             "Alt+CmdOrCtrl+B",
+        )?)
+        .build()?;
+    let workspaces = SubmenuBuilder::new(app, "Workspace")
+        .item(&item("ws_study", "Study", "Alt+CmdOrCtrl+1")?)
+        .item(&item("ws_life", "Life", "Alt+CmdOrCtrl+2")?)
+        .separator()
+        .item(&plain(
+            "focus_toggle",
+            "Block Distractions in Study (on/off)",
         )?)
         .build()?;
     let window = SubmenuBuilder::new(app, "Window")
@@ -1017,80 +1397,123 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
 
     let menu = MenuBuilder::new(app)
         .items(&[
-            &app_menu, &file, &edit, &view, &history, &bookmarks, &window,
+            &app_menu,
+            &file,
+            &edit,
+            &view,
+            &history,
+            &bookmarks,
+            &workspaces,
+            &window,
         ])
         .build()?;
     app.set_menu(menu)?;
 
-    app.on_menu_event(|app, event| match event.id().as_ref() {
-        "new_tab" => {
-            let _ = open_tab(app, WebviewUrl::App(START_PAGE.into()));
-            focus_address(app);
-        }
-        "open_location" => focus_address(app),
-        "close_tab" => {
-            // read the id first so the lock is released before closing
-            let active = app.state::<AppState>().browser.lock().unwrap().active;
-            if let Some(id) = active {
-                close(app, id);
+    app.on_menu_event(|app, event| {
+        let id = event.id().as_ref().to_string();
+        match id.as_str() {
+            "new_tab" => {
+                let _ = open_tab(app, WebviewUrl::App(START_PAGE.into()));
+                focus_address(app);
             }
-        }
-        "reload" => go(app.clone(), "reload".into()),
-        "back" => go(app.clone(), "back".into()),
-        "forward" => go(app.clone(), "forward".into()),
-        "bookmark" => {
-            let marked = toggle_bookmark_active(app);
-            let _ = app.emit_to(
-                "ui",
-                "toast",
-                if marked {
-                    "Bookmarked"
-                } else {
-                    "Bookmark removed"
-                },
-            );
-        }
-        "show_library" | "show_bookmarks" => {
-            let _ = open_tab(app, WebviewUrl::App("library.html".into()));
-        }
-        "show_downloads" => open_downloads_tab(app),
-        "reopen_tab" => {
-            let last = app.state::<AppState>().browser.lock().unwrap().closed.pop();
-            match last {
-                Some(u) => {
-                    let _ = open_tab(app, restore_target(&u));
-                }
-                None => {
-                    let _ = app.emit_to("ui", "toast", "No closed tabs to reopen");
+            "open_location" => focus_address(app),
+            "close_tab" => {
+                // read the id first so the lock is released before closing
+                let active = app.state::<AppState>().browser.lock().unwrap().active;
+                if let Some(id) = active {
+                    close(app, id);
                 }
             }
-        }
-        "next_tab" => cycle(app, 1),
-        "print" => {
-            if let Some(wv) = active_webview(app) {
-                if wv.print().is_err() {
-                    let _ = app.emit_to("ui", "toast", "Printing isn't available for this page");
+            "reload" => go(app.clone(), "reload".into()),
+            "back" => go(app.clone(), "back".into()),
+            "forward" => go(app.clone(), "forward".into()),
+            "bookmark" => {
+                let marked = toggle_bookmark_active(app);
+                let _ = app.emit_to(
+                    "ui",
+                    "toast",
+                    if marked {
+                        "Bookmarked"
+                    } else {
+                        "Bookmark removed"
+                    },
+                );
+            }
+            "show_library" | "show_bookmarks" => open_app_page(app, "library.html"),
+            "show_downloads" => open_app_page(app, "downloads.html"),
+            "reopen_tab" => {
+                let last = app.state::<AppState>().browser.lock().unwrap().closed.pop();
+                match last {
+                    Some((u, ws)) => {
+                        let _ = open_tab_in(app, restore_target(&u), Some(ws));
+                    }
+                    None => {
+                        let _ = app.emit_to("ui", "toast", "No closed tabs to reopen");
+                    }
                 }
             }
-        }
-        id if id.starts_with("tab_") => {
-            let n: usize = id[4..].parse().unwrap_or(1);
-            let target = {
-                let st = app.state::<AppState>();
-                let b = st.browser.lock().unwrap();
-                // Safari-style: Cmd+9 always means the last tab
-                if n == 9 {
-                    b.tabs.last().map(|t| t.id)
-                } else {
-                    b.tabs.get(n - 1).map(|t| t.id)
-                }
-            };
-            if let Some(t) = target {
-                activate(app, t);
+            "split" => toggle_split(app),
+            "vertical" => {
+                update_prefs(app, |p| p.vertical_tabs = !p.vertical_tabs);
+                refresh(app);
             }
+            "panel" => toggle_panel(app),
+            "ws_study" => switch_workspace(app, "study"),
+            "ws_life" => switch_workspace(app, "life"),
+            "focus_toggle" => {
+                let on = !prefs(app).focus_block;
+                update_prefs(app, |p| p.focus_block = on);
+                let _ = app.emit_to(
+                    "ui",
+                    "toast",
+                    if on {
+                        "Distraction blocking on in Study"
+                    } else {
+                        "Distraction blocking off"
+                    },
+                );
+            }
+            "theme_auto" | "theme_light" | "theme_dark" => {
+                let t = id.trim_start_matches("theme_").to_string();
+                update_prefs(app, |p| p.theme = t);
+                apply_theme(app);
+                emit_state(app);
+            }
+            a if a.starts_with("accent_") => {
+                if let Some((_, _, hex)) = ACCENTS.iter().find(|(i, _, _)| *i == a) {
+                    update_prefs(app, |p| p.accent = hex.to_string());
+                    emit_state(app);
+                }
+            }
+            "next_tab" => cycle(app, 1),
+            "prev_tab" => cycle(app, -1),
+            "print" => {
+                if let Some(wv) = active_webview(app) {
+                    if wv.print().is_err() {
+                        let _ =
+                            app.emit_to("ui", "toast", "Printing isn't available for this page");
+                    }
+                }
+            }
+            t if t.starts_with("tab_") => {
+                let n: usize = t[4..].parse().unwrap_or(1);
+                let target = {
+                    let st = app.state::<AppState>();
+                    let b = st.browser.lock().unwrap();
+                    let ids: Vec<u32> = b.visible().map(|t| t.id).collect();
+                    // Safari-style: Cmd+9 always means the last tab
+                    if n == 9 {
+                        ids.last().copied()
+                    } else {
+                        ids.get(n - 1).copied()
+                    }
+                };
+                if let Some(t) = target {
+                    activate(app, t);
+                }
+            }
+            _ => {}
         }
-        "prev_tab" => cycle(app, -1),
-        _ => {}
     });
     Ok(())
 }
@@ -1108,9 +1531,15 @@ fn main() {
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
             let saved_tabs = store.session.clone();
+            let saved_ws = store.session_ws.clone();
             let saved_active = store.session_active;
+            let saved_workspace = store.workspace.clone().unwrap_or_else(|| "study".into());
+            let panel_was_open = store.prefs.panel_open;
             handle.manage(AppState {
-                browser: Mutex::new(Browser::default()),
+                browser: Mutex::new(Browser {
+                    workspace: saved_workspace,
+                    ..Default::default()
+                }),
                 store: Mutex::new(store),
                 store_path,
                 blocklist: RwLock::new(HashMap::new()),
@@ -1130,6 +1559,7 @@ fn main() {
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(640.0, 400.0)
                 .build()?;
+            apply_theme(&handle);
 
             let size = window
                 .inner_size()?
@@ -1137,7 +1567,7 @@ fn main() {
             window.add_child(
                 WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())),
                 LogicalPosition::new(0.0, 0.0),
-                LogicalSize::new(size.width, CHROME_H),
+                LogicalSize::new(size.width, size.height),
             )?;
 
             // Bring back the tabs from last time, or open the home page
@@ -1145,18 +1575,27 @@ fn main() {
                 open_tab(&handle, WebviewUrl::App(START_PAGE.into()))?;
             } else {
                 let mut ids = Vec::new();
-                for u in &saved_tabs {
-                    ids.push(open_tab(&handle, restore_target(u))?);
+                for (i, u) in saved_tabs.iter().enumerate() {
+                    let ws = saved_ws
+                        .get(i)
+                        .filter(|w| WORKSPACES.contains(&w.as_str()))
+                        .cloned();
+                    ids.push(open_tab_in(&handle, restore_target(u), ws)?);
                 }
                 if let Some(id) = ids.get(saved_active) {
                     activate(&handle, *id);
                 }
             }
+            if panel_was_open {
+                // reopen the panel: toggle twice would close it, so mark closed then toggle
+                update_prefs(&handle, |p| p.panel_open = false);
+                toggle_panel(&handle);
+            }
 
             let resize_handle = handle.clone();
             window.on_window_event(move |event| {
                 if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = event {
-                    layout(&resize_handle);
+                    refresh(&resize_handle);
                 }
             });
             Ok(())
@@ -1178,7 +1617,8 @@ fn main() {
             show_downloads,
             suggest,
             home_data,
-            allow_site
+            allow_site,
+            ui_action
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");
@@ -1208,6 +1648,11 @@ mod tests {
             "youtube.com"
         );
         assert_eq!(short_title("tauri://localhost/start.html"), "New tab");
+        assert_eq!(short_title("downloads.html"), "Downloads");
+        assert_eq!(
+            short_title("http://tauri.localhost/library.html"),
+            "Library"
+        );
     }
 
     #[test]
@@ -1225,5 +1670,15 @@ mod tests {
         assert!(
             matches!(restore_target("tauri://localhost/blocked.html?url=x"), WebviewUrl::App(p) if p.to_string_lossy() == START_PAGE)
         );
+    }
+
+    #[test]
+    fn distractions_match_subdomains_only() {
+        let list = vec!["reddit.com".to_string(), "x.com".to_string()];
+        assert!(is_distraction("www.reddit.com", &list));
+        assert!(is_distraction("old.reddit.com", &list));
+        assert!(is_distraction("x.com", &list));
+        assert!(!is_distraction("dropbox.com", &list));
+        assert!(!is_distraction("notreddit.com", &list));
     }
 }
