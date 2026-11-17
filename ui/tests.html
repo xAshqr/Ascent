@@ -46,6 +46,7 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
     <a href="https://claude.ai">Claude</a>
     <a href="https://claude.ai/artifact/Ffsp3RZ9r1DvFbt8nZoTd5">Ascent v0</a>
   </div>
+  <div class="card"><div class="test"><div><b>Screen check</b><span id="screen"></span></div></div></div>
   <div class="card" id="tests"></div>
   <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
     <button class="copy" id="copy">Copy results for Claude</button><span id="out" role="status"></span>
@@ -66,6 +67,9 @@ const TESTS = [
   ["copypaste", "Copy and paste", "⌘C / ⌘V in a website text box."],
   ["print", "Printing", "⌘P on a page."]
 ];
+const screenInfo = () => `pixel ratio ${devicePixelRatio} · window ${outerWidth}×${outerHeight} · page ${innerWidth}×${innerHeight} · viewport scale ${window.visualViewport ? visualViewport.scale : "n/a"} · screen ${screen.width}×${screen.height} · retina media ${matchMedia("(min-resolution: 2dppx)").matches}`;
+document.getElementById("screen").textContent = screenInfo();
+addEventListener("resize", () => { document.getElementById("screen").textContent = screenInfo(); });
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem("phase1") || "{}"); } catch {}
 const box = document.getElementById("tests");
@@ -79,7 +83,7 @@ box.addEventListener("click", e => {
 });
 document.getElementById("copy").onclick = async () => {
   const lines = TESTS.map(([id, name]) => `${name}: ${({ pass: "works", meh: "partly", fail: "BROKEN" })[saved[id]] || "not tested"}`);
-  try { await navigator.clipboard.writeText("Ascent Phase 1 test results\n" + lines.join("\n")); document.getElementById("out").textContent = "Copied. Paste it to Claude."; }
+  try { await navigator.clipboard.writeText("Ascent Phase 1 test results\n" + lines.join("\n") + "\nScreen: " + screenInfo()); document.getElementById("out").textContent = "Copied. Paste it to Claude."; }
   catch { document.getElementById("out").textContent = lines.join(" · "); }
 };
 </script>

@@ -38,9 +38,17 @@ const START_PAGE: &str = "start.html";
 /// drawn at Retina resolution (on a non-Retina screen it's simply drawn extra-sharp).
 const SHARP_CANVAS_JS: &str = r#"(function () {
   if (!/(^|\.)docs\.google\.com$/.test(location.hostname)) return;
-  var real = window.devicePixelRatio || 1, want = Math.max(real, 2);
-  if (real >= want) return;
-  try { Object.defineProperty(window, "devicePixelRatio", { get: function () { return want; }, configurable: true }); } catch (e) {}
+  // Google draws Docs/Sheets/Slides text on a canvas whose resolution comes from the pixel ratio
+  // and from a zoom guess (outer vs inner window size). An embedded webview can get both wrong,
+  // so Google draws low-res text. Report at least Retina, and a window no smaller than the page.
+  function getter(name, fix) {
+    var d = Object.getOwnPropertyDescriptor(Window.prototype, name) || Object.getOwnPropertyDescriptor(window, name);
+    if (!d || !d.get) return;
+    try { Object.defineProperty(window, name, { configurable: true, get: function () { return fix(d.get.call(window)); } }); } catch (e) {}
+  }
+  getter("devicePixelRatio", function (v) { return Math.max(v || 1, 2); });
+  getter("outerWidth", function (v) { return Math.max(v || 0, window.innerWidth); });
+  getter("outerHeight", function (v) { return Math.max(v || 0, window.innerHeight); });
 })();"#;
 const PANEL_URL: &str = "https://claude.ai/new";
 const MAX_HISTORY: usize = 3000;
