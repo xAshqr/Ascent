@@ -725,7 +725,23 @@ fn fetch_feed(url: &str, name: &str) -> Result<Vec<ics::Item>, String> {
         .map_err(|e| e.to_string())?;
     let text = String::from_utf8_lossy(&buf);
     if !text.contains("BEGIN:VCALENDAR") {
-        return Err("that link isn't a calendar feed (no iCal data)".into());
+        // say what came back instead, so it's clear what to fix
+        let t = text.trim();
+        let lower = t.to_lowercase();
+        return Err(if t.starts_with("Not allowed") {
+            "the script said \"Not allowed\": the token at the end of the link doesn't match TOKEN in the script (or the deployed version still has CHANGE-ME; deploy a new version after saving)".into()
+        } else if lower.contains("accounts.google.com") || lower.contains("sign in") {
+            "Google asked for a sign-in: in the script, set Deploy > Manage deployments > Who has access to \"Anyone\"".into()
+        } else if lower.contains("authorization is required")
+            || lower.contains("authorisation is required")
+        {
+            "the script hasn't been authorised yet: run the test function once in the script editor and allow access".into()
+        } else if lower.contains("script function not found") {
+            "the script has no doGet: make sure the whole script was pasted and saved, then deploy a new version".into()
+        } else {
+            let snippet: String = t.chars().filter(|c| !c.is_control()).take(140).collect();
+            format!("that link isn't a calendar feed. It returned: {snippet}")
+        });
     }
     Ok(ics::parse(&text))
 }
