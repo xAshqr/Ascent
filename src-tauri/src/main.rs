@@ -9,6 +9,7 @@ mod favicon;
 mod geometry;
 mod ics;
 mod protection;
+mod sheet;
 mod suggest;
 
 use serde::{Deserialize, Serialize};
@@ -658,9 +659,50 @@ const CAL_COLORS: &[&str] = &[
     "#2f6fd6", "#d52b1e", "#2c7a4b", "#7a4bd6", "#c7781a", "#0f8b8d", "#b8336a",
 ];
 
-fn fetch_feed(url: &str) -> Result<Vec<ics::Item>, String> {
+fn fetch_feed(url: &str, name: &str) -> Result<Vec<ics::Item>, String> {
     use std::io::Read;
     let url = url.trim();
+    // a homework plan in a Google Sheet
+    if url.contains("docs.google.com/spreadsheets/") {
+        let export = sheet::export_url(url).ok_or("That doesn't look like a Google Sheets link")?;
+        let resp = ureq::get(&export)
+            .timeout(Duration::from_secs(20))
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::Status(code, _) => format!("Google answered {code}"),
+                other => other.to_string(),
+            })?;
+        let mut buf = Vec::new();
+        resp.into_reader()
+            .take(5_000_000)
+            .read_to_end(&mut buf)
+            .map_err(|e| e.to_string())?;
+        let text = String::from_utf8_lossy(&buf);
+        if text.trim_start().starts_with('<') {
+            return Err("the sheet isn't shared as \"Anyone with the link\"".into());
+        }
+        let today = ics::date_from_ms(now_ms() as i64);
+        let t = (
+            today[0..4].parse().unwrap_or(2026),
+            today[5..7].parse().unwrap_or(1),
+            today[8..10].parse().unwrap_or(1),
+        );
+        let subject = if name.trim().is_empty() {
+            "Sheet"
+        } else {
+            name.trim()
+        };
+        return Ok(sheet::rows_to_items(&sheet::parse_csv(&text), subject, t)
+            .into_iter()
+            .map(|r| ics::Item {
+                uid: format!("sheet:{}:{}", r.line, r.date),
+                title: r.title,
+                description: r.detail,
+                url: url.to_string(),
+                when: ics::When::Date(r.date),
+            })
+            .collect());
+    }
     let url = match url.strip_prefix("webcal://") {
         Some(rest) => format!("https://{rest}"),
         None => url.to_string(),
@@ -700,7 +742,7 @@ fn refresh_calendars(app: &AppHandle) {
         .events
         .clone();
     for f in &feeds {
-        match fetch_feed(&f.url) {
+        match fetch_feed(&f.url, &f.name) {
             Ok(items) => {
                 for it in items {
                     let Some(day) = it.when.day() else { continue };
@@ -2052,16 +2094,14 @@ fn calendar_feed(
                 || url.starts_with("http://")
                 || url.starts_with("webcal://"))
             {
-                return Err(
-                    "Paste the full calendar link (it starts with https:// or webcal://)".into(),
-                );
+                return Err("Paste the full link (it starts with https:// or webcal://)".into());
             }
-            // check it works before saving it
-            fetch_feed(&url)?;
             let name = name
                 .map(|n| n.trim().to_string())
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| short_title(&url.replace("webcal://", "https://")));
+            // check it works before saving it
+            fetch_feed(&url, &name)?;
             update_prefs(&app, |p| {
                 let color = CAL_COLORS[p.calendars.len() % CAL_COLORS.len()].to_string();
                 let id = format!("cal{}", now_ms());

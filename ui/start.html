@@ -229,7 +229,7 @@ function drawWeek() {
   for (const k in byDay) byDay[k].sort((a, b) => dueOf(a).at - dueOf(b).at);
   // overdue: past 14 days, not ticked off (only on the current week)
   const now = new Date();
-  const late = weekOffset !== 0 ? [] : CAL.events.filter(e => { const d = dueOf(e).at; return d < now && now - d < 14 * DAY && !done.has(e.uid) && dayKey(d) < dayKey(start); })
+  const late = weekOffset !== 0 ? [] : CAL.events.filter(e => { const d = dueOf(e).at; return d < now && now - d < 14 * DAY && !done.has(e.uid) && dayKey(d) < dayKey(start) && !e.uid.startsWith("sheet:"); })
     .sort((a, b) => dueOf(a).at - dueOf(b).at);
   body.innerHTML = (late.length ? `<div class="overdue"><b>Overdue</b>${late.map(e => `<span style="min-width:220px;flex:1">${itemHtml(e, feeds, false, true)}</span>`).join("")}</div>` : "") +
     `<div class="week">${days.map(d => {
