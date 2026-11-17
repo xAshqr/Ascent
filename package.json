@@ -6,7 +6,8 @@
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
-    "install-app": "tauri build && rm -rf /Applications/Ascent.app && cp -R src-tauri/target/release/bundle/macos/Ascent.app /Applications/ && echo 'Installed to /Applications/Ascent.app'"
+    "install-app": "tauri build && rm -rf /Applications/Ascent.app && cp -R src-tauri/target/release/bundle/macos/Ascent.app /Applications/ && echo 'Installed to /Applications/Ascent.app'",
+    "test": "node --test tests/*.test.js"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"

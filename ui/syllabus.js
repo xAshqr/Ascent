@@ -15,7 +15,7 @@ const SYLLABUS = {
   physics: {
     match: ["physics", "phys", "phy"],
     topics: [
-      { name: "A.1 Kinematics", kw: ["a.1", "kinematics", "displacement", "velocity", "acceleration", "suvat", "projectile", "projectiles", "free fall"] },
+      { name: "A.1 Kinematics", kw: ["a.1", "kinematics", "displacement", "velocity", "acceleration", "suvat", "projectile", "projectiles", "projectile motion", "free fall"] },
       { name: "A.2 Forces and momentum", kw: ["a.2", "forces", "force", "momentum", "newton's laws", "newton", "friction", "impulse", "free body", "circular motion", "centripetal", "collision", "collisions"] },
       { name: "A.3 Work, energy and power", kw: ["a.3", "work done", "energy", "power", "efficiency", "kinetic energy", "potential energy", "conservation of energy", "energy density"] },
       { name: "A.4 Rigid body mechanics", kw: ["a.4", "rigid body", "torque", "moment of inertia", "angular momentum", "angular velocity", "rotational", "rotation"] },
@@ -138,6 +138,12 @@ function sortHits(text, words) {
   for (const w of words) { const k = sortNorm(w); if (k.trim() && text.includes(k)) n++; }
   return n;
 }
+// like sortHits, but a phrase ("specific heat", "linked list") counts double: it's far more telling than one word
+function phraseHits(text, words) {
+  let n = 0;
+  for (const w of words) { const k = sortNorm(w); if (k.trim() && text.includes(k)) n += k.trim().includes(" ") ? 2 : 1; }
+  return n;
+}
 // The syllabus entry for one of your subjects, by id or by name
 function syllabusFor(sub) {
   if (SYLLABUS[sub.id]) return SYLLABUS[sub.id];
@@ -175,7 +181,7 @@ function sortResource(item, subjects, classMap) {
       let s = 4 * sortHits(place, names) + 3 * sortHits(text, names);
       for (const t of topicsFor(sub)) {
         const kw = t.kw.filter(w => !GENERIC.test(w)); // "Paper 1" says nothing about the subject
-        s += Math.min(2, sortHits(text, kw)) + 2 * Math.min(1, sortHits(hint, kw));
+        s += Math.min(2, phraseHits(text, kw)) + 2 * Math.min(1, sortHits(hint, kw));
       }
       return { id: sub.id, s };
     }).sort((a, b) => b.s - a.s);
@@ -189,7 +195,8 @@ function sortResource(item, subjects, classMap) {
   let topic = "";
   const sub = subjects.find(s => s.id === subject);
   if (sub) {
-    const scored = topicsFor(sub).map(t => ({ name: t.name, s: 5 * sortHits(hint, [t.name]) + 2 * sortHits(hint, t.kw) + 3 * sortHits(text, [t.name]) + sortHits(text, t.kw) }))
+    // weak words ("energy", "power", "work") don't decide a topic on their own either
+    const scored = topicsFor(sub).map(t => { const kw = t.kw.filter(w => !GENERIC.test(w)); return { name: t.name, s: 5 * sortHits(hint, [t.name]) + 2 * sortHits(hint, kw) + 3 * sortHits(text, [t.name]) + sortHits(text, kw) }; })
       .sort((a, b) => b.s - a.s);
     if (scored[0] && scored[0].s >= 1 && scored[0].s > (scored[1]?.s || 0)) topic = scored[0].name;
   }
