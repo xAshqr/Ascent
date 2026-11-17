@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Calendars</title>
+<style>
+:root { --bg: #eef0ee; --surface: #fff; --ink: #15191d; --muted: #5a636d; --line: #d6dad6; --accent: #d52b1e; --good: #2c7a4b;
+  --body: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg: #101316; --surface: #191d21; --ink: #e7eaec; --muted: #9aa3ad; --line: #2b3136; --accent: #ff5747; --good: #5fc48d; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+main { max-width: 780px; margin: 0 auto; padding: 32px 16px 64px; display: grid; gap: 24px; }
+h1 { font-size: 24px; margin: 0; }
+h2 { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 10px; font-weight: 600; }
+p { margin: 0; color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 4px 16px; }
+.feed { display: grid; grid-template-columns: 28px 1fr auto; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.feed:last-child { border-bottom: 0; }
+.feed input[type=color] { width: 24px; height: 24px; border: 0; padding: 0; background: none; border-radius: 6px; cursor: pointer; }
+.feed .name { font: 600 15px var(--body); border: 1px solid transparent; background: none; color: var(--ink); border-radius: 6px; padding: 2px 6px; margin-left: -6px; width: 100%; }
+.feed .name:hover, .feed .name:focus { border-color: var(--line); background: var(--bg); outline: none; }
+.feed small { display: block; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.feed small.err { color: var(--accent); white-space: normal; }
+.rm { border: 0; background: none; color: var(--muted); cursor: pointer; font: 13px var(--body); }
+.rm:hover, .rm.armed { color: var(--accent); }
+.empty { padding: 14px 0; color: var(--muted); }
+form { display: grid; grid-template-columns: 180px 1fr auto; gap: 8px; }
+form input { font: 14px var(--body); padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); min-width: 0; }
+form button { font: 600 14px var(--body); padding: 9px 16px; border-radius: 8px; border: 1px solid var(--ink); background: var(--ink); color: var(--bg); cursor: pointer; }
+form button:disabled { opacity: .5; cursor: wait; }
+#msg { font-size: 13px; min-height: 1.4em; margin-top: 6px; }
+#msg.err { color: var(--accent); } #msg.ok { color: var(--good); }
+.how { display: grid; gap: 10px; }
+details { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; }
+summary { font-weight: 600; cursor: pointer; }
+details ol { margin: 8px 0 2px; padding-left: 20px; color: var(--ink); }
+details li { margin: 3px 0; }
+details p { margin-top: 6px; font-size: 14px; }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.top a { color: var(--muted); font-size: 14px; }
+@media (max-width: 600px) { form { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="top"><h1>Calendars</h1><a href="start.html">← Home</a></div>
+  <p>Everything due from these calendars shows in <b>This week</b> on your home page, refreshed every 30 minutes. The links are private: they stay on this Mac and are only used to download your deadlines.</p>
+
+  <section>
+    <h2>Connected</h2>
+    <div class="card" id="list"></div>
+  </section>
+
+  <section>
+    <h2>Add a calendar</h2>
+    <form id="add">
+      <input id="name" placeholder="Name, e.g. ManageBac" aria-label="Calendar name" maxlength="30">
+      <input id="url" placeholder="Paste the calendar link (https:// or webcal://)" aria-label="Calendar link" required>
+      <button id="addBtn">Add</button>
+    </form>
+    <div id="msg" role="status"></div>
+  </section>
+
+  <section class="how">
+    <h2>Where to find the links</h2>
+    <details open>
+      <summary>ManageBac</summary>
+      <ol>
+        <li>Open ManageBac and go to your calendar (Dashboard / My Workspace calendar).</li>
+        <li>Choose <b>Subscribe</b> (syncing to Google Calendar, iCal or Outlook).</li>
+        <li>Copy the link it shows and paste it above.</li>
+      </ol>
+      <p>Use the calendar with <i>all</i> your classes so every deadline comes through in one link.</p>
+    </details>
+    <details>
+      <summary>Google Classroom</summary>
+      <ol>
+        <li>Every Classroom class has its own Google Calendar with its due dates. Open <b>calendar.google.com</b> with your school account.</li>
+        <li>Under <b>My calendars</b>, hover a class → <b>⋮</b> → <b>Settings and sharing</b>.</li>
+        <li>Scroll to <b>Integrate calendar</b> and copy <b>Secret address in iCal format</b>.</li>
+        <li>Paste it above, named after the class. Repeat for each class.</li>
+      </ol>
+      <p>If there's no secret address, Ecolint's Google admin has switched it off. Tell Claude and we'll use another route.</p>
+    </details>
+    <details>
+      <summary>Kognity</summary>
+      <p>Kognity doesn't have its own calendar link. If your teacher sends Kognity assignments to Google Classroom, they'll arrive through that class's Classroom calendar automatically. Check whether your Kognity tasks show up in Classroom.</p>
+    </details>
+    <details>
+      <summary>Maths homework (Google Sheet)</summary>
+      <p>Coming next: Ascent will read the homework sheet directly once Claude has seen how it's laid out.</p>
+    </details>
+  </section>
+</main>
+<script>
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const mask = u => { try { const x = new URL(u.replace(/^webcal:/, "https:")); return x.hostname + x.pathname.slice(0, 18) + "…"; } catch { return "link"; } };
+let data = null;
+
+async function load() {
+  data = await invoke("calendar_data");
+  const count = id => data.events.filter(e => e.feed === id).length;
+  document.getElementById("list").innerHTML = data.feeds.length ? data.feeds.map(f => `
+    <div class="feed">
+      <input type="color" value="${esc(f.color)}" data-color="${esc(f.id)}" aria-label="Colour for ${esc(f.name)}">
+      <div><input class="name" value="${esc(f.name)}" data-name="${esc(f.id)}" aria-label="Name" maxlength="30">
+        ${data.errors[f.id] ? `<small class="err">Not updating: ${esc(data.errors[f.id])}</small>` : `<small>${count(f.id)} items · ${esc(mask(f.url))}</small>`}</div>
+      <button class="rm" data-rm="${esc(f.id)}">Remove</button>
+    </div>`).join("") : `<div class="empty">No calendars yet. Add ManageBac first: it covers most deadlines.</div>`;
+}
+
+document.getElementById("add").addEventListener("submit", async e => {
+  e.preventDefault();
+  const btn = document.getElementById("addBtn"), msg = document.getElementById("msg");
+  btn.disabled = true; btn.textContent = "Checking…"; msg.className = ""; msg.textContent = "";
+  try {
+    await invoke("calendar_feed", { action: "add", name: document.getElementById("name").value, url: document.getElementById("url").value });
+    msg.className = "ok"; msg.textContent = "Added. Deadlines will appear on your home page in a moment.";
+    document.getElementById("name").value = ""; document.getElementById("url").value = "";
+  } catch (err) { msg.className = "err"; msg.textContent = "Couldn't add it: " + err; }
+  btn.disabled = false; btn.textContent = "Add";
+  load();
+});
+document.getElementById("list").addEventListener("change", async e => {
+  const c = e.target.closest("[data-color]");
+  if (c) await invoke("calendar_feed", { action: "edit", id: c.dataset.color, color: c.value });
+});
+document.getElementById("list").addEventListener("focusout", async e => {
+  const n = e.target.closest("[data-name]");
+  if (n) await invoke("calendar_feed", { action: "edit", id: n.dataset.name, name: n.value });
+});
+document.getElementById("list").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.matches("[data-name]")) e.target.blur(); });
+document.getElementById("list").addEventListener("click", async e => {
+  const b = e.target.closest("[data-rm]"); if (!b) return;
+  if (b.classList.contains("armed")) { await invoke("calendar_feed", { action: "remove", id: b.dataset.rm }); load(); }
+  else { b.classList.add("armed"); b.textContent = "Click again to remove"; setTimeout(() => { b.classList.remove("armed"); b.textContent = "Remove"; }, 2500); }
+});
+listen("calendar", load);
+load();
+</script>
+</body>
+</html>

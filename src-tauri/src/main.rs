@@ -7,6 +7,7 @@
 
 mod favicon;
 mod geometry;
+mod ics;
 mod protection;
 mod suggest;
 
@@ -155,6 +156,37 @@ fn slug(name: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
+/// A calendar feed (iCal link) whose deadlines show on the home page.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+struct CalFeed {
+    id: String,
+    name: String,
+    url: String,
+    color: String,
+}
+
+/// One deadline or event from a feed, as the home page shows it.
+#[derive(Clone, Serialize, Deserialize)]
+struct CalEvent {
+    feed: String,
+    uid: String,
+    title: String,
+    description: String,
+    url: String,
+    /// exactly one of these is set (see ics.rs)
+    utc_ms: Option<i64>,
+    local: Option<String>,
+    date: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize, Default)]
+struct CalCache {
+    events: Vec<CalEvent>,
+    updated: u64,
+    /// feed id -> what went wrong last time
+    errors: HashMap<String, String>,
+}
+
 /// A site pinned to the sidebar: one click opens it in the side panel, double-click in a tab.
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct PanelItem {
@@ -169,6 +201,8 @@ struct Prefs {
     rail: bool,
     /// Spaces inside Study and Life
     spaces: Vec<Space>,
+    /// Calendar feeds for the home page's week view
+    calendars: Vec<CalFeed>,
     panels: Vec<PanelItem>,
     /// What the side panel shows
     panel_url: String,
@@ -191,6 +225,7 @@ impl Default for Prefs {
         Prefs {
             rail: true,
             spaces: Vec::new(),
+            calendars: Vec::new(),
             panels: vec![PanelItem {
                 url: PANEL_URL.into(),
                 title: "Claude".into(),
@@ -237,6 +272,9 @@ struct Store {
     workspace: Option<String>,
     #[serde(default)]
     prefs: Prefs,
+    /// Calendar items ticked off as done (by uid)
+    #[serde(default)]
+    done_items: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -258,6 +296,8 @@ struct AppState {
     icons: Mutex<HashMap<String, String>>,
     icons_pending: Mutex<HashSet<String>>,
     icons_path: PathBuf,
+    calendar: Mutex<CalCache>,
+    calendar_path: PathBuf,
 }
 
 #[derive(Clone, Serialize)]
@@ -300,6 +340,7 @@ fn short_title(url: &str) -> String {
         _ if url.contains("downloads.html") => "Downloads".into(),
         _ if url.contains("blocked.html") => "Blocked".into(),
         _ if url.contains("tests.html") => "Phase 1 tests".into(),
+        _ if url.contains("calendars.html") => "Calendars".into(),
         _ => "New tab".into(),
     }
 }
@@ -603,6 +644,115 @@ fn ensure_icon(app: &AppHandle, url: &str) {
         }
         let _ = app.emit("icon", serde_json::json!({ "host": host, "icon": uri }));
     });
+}
+
+// ---------- calendar feeds (home page week view) ----------
+
+const CAL_COLORS: &[&str] = &[
+    "#2f6fd6", "#d52b1e", "#2c7a4b", "#7a4bd6", "#c7781a", "#0f8b8d", "#b8336a",
+];
+
+fn fetch_feed(url: &str) -> Result<Vec<ics::Item>, String> {
+    use std::io::Read;
+    let url = url.trim();
+    let url = match url.strip_prefix("webcal://") {
+        Some(rest) => format!("https://{rest}"),
+        None => url.to_string(),
+    };
+    let resp = ureq::get(&url)
+        .timeout(Duration::from_secs(20))
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Status(code, _) => format!("the site answered {code}"),
+            other => other.to_string(),
+        })?;
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take(8_000_000)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&buf);
+    if !text.contains("BEGIN:VCALENDAR") {
+        return Err("that link isn't a calendar feed (no iCal data)".into());
+    }
+    Ok(ics::parse(&text))
+}
+
+/// Downloads every feed and keeps items from 6 weeks ago to 6 months ahead.
+fn refresh_calendars(app: &AppHandle) {
+    let feeds = prefs(app).calendars;
+    let now = now_ms() as i64;
+    let from = ics::date_from_ms(now - 42 * 86_400_000);
+    let to = ics::date_from_ms(now + 183 * 86_400_000);
+    let mut events = Vec::new();
+    let mut errors = HashMap::new();
+    let old = app
+        .state::<AppState>()
+        .calendar
+        .lock()
+        .unwrap()
+        .events
+        .clone();
+    for f in &feeds {
+        match fetch_feed(&f.url) {
+            Ok(items) => {
+                for it in items {
+                    let Some(day) = it.when.day() else { continue };
+                    if day < from || day > to {
+                        continue;
+                    }
+                    let (utc_ms, local, date) = match it.when {
+                        ics::When::UtcMs(ms) => (Some(ms), None, None),
+                        ics::When::Local(l) => (None, Some(l), None),
+                        ics::When::Date(d) => (None, None, Some(d)),
+                        ics::When::None => continue,
+                    };
+                    events.push(CalEvent {
+                        feed: f.id.clone(),
+                        uid: it.uid,
+                        title: it.title,
+                        description: it.description,
+                        url: it.url,
+                        utc_ms,
+                        local,
+                        date,
+                    });
+                }
+            }
+            Err(e) => {
+                println!("[calendar] {}: {e}", f.name);
+                // keep showing what we had from this feed
+                events.extend(old.iter().filter(|e| e.feed == f.id).cloned());
+                errors.insert(f.id.clone(), e);
+            }
+        }
+    }
+    let cache = CalCache {
+        events,
+        updated: now_ms(),
+        errors,
+    };
+    let st = app.state::<AppState>();
+    if let Ok(j) = serde_json::to_string(&cache) {
+        let _ = fs::write(&st.calendar_path, j);
+    }
+    *st.calendar.lock().unwrap() = cache;
+    let _ = app.emit("calendar", ());
+}
+
+fn refresh_calendars_soon(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || refresh_calendars(&app));
+}
+
+/// Refreshes the feeds every 30 minutes.
+fn calendar_loop(app: AppHandle) {
+    loop {
+        if !prefs(&app).calendars.is_empty() {
+            refresh_calendars(&app);
+        }
+        std::thread::sleep(Duration::from_secs(30 * 60));
+    }
 }
 
 // ---------- appearance ----------
@@ -1861,6 +2011,108 @@ fn space_menu(app: AppHandle, parent: String, x: f64, y: f64) -> Result<(), Stri
     popup_spaces(&app, &parent, x, y).map_err(|e| e.to_string())
 }
 
+#[tauri::command]
+fn calendar_data(app: AppHandle) -> serde_json::Value {
+    let st = app.state::<AppState>();
+    let cache = st.calendar.lock().unwrap().clone();
+    let s = st.store.lock().unwrap();
+    serde_json::json!({
+        "feeds": s.prefs.calendars,
+        "events": cache.events,
+        "updated": cache.updated,
+        "errors": cache.errors,
+        "done": s.done_items,
+    })
+}
+
+/// Add, remove, rename or recolour a calendar feed; "refresh" re-downloads them all.
+#[tauri::command]
+fn calendar_feed(
+    app: AppHandle,
+    action: String,
+    id: Option<String>,
+    name: Option<String>,
+    url: Option<String>,
+    color: Option<String>,
+) -> Result<(), String> {
+    match action.as_str() {
+        "add" => {
+            let url = url.unwrap_or_default().trim().to_string();
+            if !(url.starts_with("https://")
+                || url.starts_with("http://")
+                || url.starts_with("webcal://"))
+            {
+                return Err(
+                    "Paste the full calendar link (it starts with https:// or webcal://)".into(),
+                );
+            }
+            // check it works before saving it
+            fetch_feed(&url)?;
+            let name = name
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .unwrap_or_else(|| short_title(&url.replace("webcal://", "https://")));
+            update_prefs(&app, |p| {
+                let color = CAL_COLORS[p.calendars.len() % CAL_COLORS.len()].to_string();
+                let id = format!("cal{}", now_ms());
+                p.calendars.push(CalFeed {
+                    id,
+                    name,
+                    url,
+                    color,
+                });
+            });
+        }
+        "remove" => {
+            let id = id.unwrap_or_default();
+            update_prefs(&app, |p| p.calendars.retain(|c| c.id != id));
+            app.state::<AppState>()
+                .calendar
+                .lock()
+                .unwrap()
+                .events
+                .retain(|e| e.feed != id);
+        }
+        "edit" => {
+            let id = id.unwrap_or_default();
+            update_prefs(&app, |p| {
+                if let Some(c) = p.calendars.iter_mut().find(|c| c.id == id) {
+                    if let Some(n) = name.filter(|n| !n.trim().is_empty()) {
+                        c.name = n.trim().chars().take(30).collect();
+                    }
+                    if let Some(col) = color.filter(|c| c.starts_with('#') && c.len() == 7) {
+                        c.color = col;
+                    }
+                }
+            });
+        }
+        "refresh" => {}
+        _ => return Ok(()),
+    }
+    refresh_calendars_soon(&app);
+    let _ = app.emit("calendar", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn toggle_done(app: AppHandle, uid: String) -> bool {
+    let st = app.state::<AppState>();
+    let now_done = {
+        let mut s = st.store.lock().unwrap();
+        if let Some(i) = s.done_items.iter().position(|d| *d == uid) {
+            s.done_items.remove(i);
+            false
+        } else {
+            s.done_items.push(uid);
+            let extra = s.done_items.len().saturating_sub(2000);
+            s.done_items.drain(0..extra);
+            true
+        }
+    };
+    save_store(&st);
+    now_done
+}
+
 /// Spaces inside Study/Life: switch, create, rename, delete.
 #[tauri::command]
 fn space(
@@ -2236,6 +2488,7 @@ fn main() {
 
             let store_path = handle.path().app_data_dir()?.join("store.json");
             let icons_path = handle.path().app_data_dir()?.join("icons.json");
+            let calendar_path = handle.path().app_data_dir()?.join("calendar.json");
             let store: Store = fs::read_to_string(&store_path)
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
@@ -2266,7 +2519,16 @@ fn main() {
                 ),
                 icons_pending: Mutex::new(HashSet::new()),
                 icons_path,
+                calendar: Mutex::new(
+                    fs::read_to_string(&calendar_path)
+                        .ok()
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default(),
+                ),
+                calendar_path,
             });
+            let calendar_handle = handle.clone();
+            std::thread::spawn(move || calendar_loop(calendar_handle));
             {
                 // a space deleted last time falls back to its Study/Life parent
                 let ws = handle
@@ -2364,7 +2626,10 @@ fn main() {
             tab_drag,
             resize,
             space,
-            space_menu
+            space_menu,
+            calendar_data,
+            calendar_feed,
+            toggle_done
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");

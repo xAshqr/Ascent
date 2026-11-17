@@ -37,6 +37,8 @@ Builds Ascent.app and copies it to Applications. Run this again after each updat
 | ⇧⌘L | Side panel on/off |
 | ⇧⌘D | Add this page to the sidebar |
 
+**This week:** the home page shows everything due this week from your calendar feeds (ManageBac, Google Classroom class calendars, any iCal link), colour-coded, with overdue items on top and a tick box to mark things done. Add feeds on the Calendars page (link on the home page). Feeds refresh every 30 minutes; links stay on your Mac.
+
 **Spaces:** rest the pointer on Study or Life (or click its ▾) for a drop-down of its spaces. "New Space" makes "Space 1", "Space 2"... Double-click the Study/Life button (or use "Rename" in the drop-down) to rename the space you're in. Each space keeps its own tabs; deleting one moves its tabs back to Main. Study blocking applies to every Study space.
 
 **Drag and drop:** drag a tab along the bar and it slides into place, Safari-style. Pull it well away from the bar and it comes loose: drop it on the left or right half of the page to split, or on the sidebar to pin it. Drag the line between split panes, or the side panel's edge, to resize. In the sidebar, click an icon to open it in the side panel, double-click to open it in a tab.
