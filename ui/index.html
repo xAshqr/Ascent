@@ -83,6 +83,26 @@ body.vertical #bar { top: 0; }
 .divider::after { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 1px; background: var(--line); }
 .divider.split::before { content: ""; position: absolute; top: 50%; left: 50%; width: 4px; height: 36px; transform: translate(-50%, -50%); border-radius: 2px; background: var(--muted); opacity: .45; }
 
+/* ---- sidebar rail (right edge): pinned sites ---- */
+#rail { position: fixed; display: none; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0; border-left: 1px solid var(--line); background: var(--bg); }
+#rail .pin { position: relative; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: #fff; font: 600 13px var(--body); text-transform: uppercase; }
+#rail .pin.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent); }
+#rail .pin .rm { position: absolute; top: -5px; right: -5px; width: 15px; height: 15px; border-radius: 50%; background: var(--ink); color: var(--bg); font-size: 9px; line-height: 15px; display: none; }
+#rail .pin:hover .rm { display: block; }
+#rail .add { width: 30px; height: 30px; border-radius: 8px; border: 1px dashed var(--line); color: var(--muted); font-size: 16px; }
+#rail .add:hover { border-color: var(--ink); color: var(--ink); }
+
+/* ---- tab drag and drop ---- */
+.tab.dragging { opacity: .35; }
+#ghost { position: fixed; z-index: 10; pointer-events: none; padding: 6px 10px; border-radius: 7px; background: var(--active); border: 1px solid var(--accent);
+  box-shadow: 0 6px 18px rgba(0,0,0,.18); font-size: 12px; max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: none; }
+#marker { position: fixed; z-index: 9; background: var(--accent); border-radius: 2px; display: none; pointer-events: none; }
+#zones, #railzone { position: fixed; display: none; gap: 6px; padding: 6px; pointer-events: none; z-index: 4; }
+#zones { grid-template-columns: 1fr 1fr; }
+.z, #railzone { border: 2px dashed var(--line); border-radius: 12px; display: grid; place-items: center; color: var(--muted); font-size: 14px; font-weight: 600; background: var(--bg); }
+#railzone.narrow { writing-mode: vertical-rl; font-size: 12px; padding: 6px 0; }
+.z.hot, #railzone.hot { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+
 #toast { position: fixed; height: 30px; max-width: 46vw; display: flex; align-items: center; padding: 0 10px; background: var(--active); color: var(--ink);
   border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.12); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   opacity: 0; transform: translateX(6px); transition: opacity .18s, transform .18s; pointer-events: none; z-index: 5; }
@@ -114,8 +134,17 @@ body.vertical #bar { top: 0; }
   <span class="sep"></span>
   <button class="icon" id="vert" title="Vertical tabs (⌥⌘V)" aria-label="Vertical tabs"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg></button>
   <button class="icon" id="split" title="Split view (⌥⌘S)" aria-label="Split view"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg></button>
-  <button class="icon" id="panel" title="Claude side panel (⇧⌘L)" aria-label="Claude side panel"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.4"/><path d="M11.6 5.5h1M11.6 7.5h1" stroke="currentColor" stroke-width="1.2"/></svg></button>
+  <button class="icon" id="panel" title="Side panel (⇧⌘L)" aria-label="Side panel"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10 2.5v11" stroke="currentColor" stroke-width="1.4"/><path d="M11.6 5.5h1M11.6 7.5h1" stroke="currentColor" stroke-width="1.2"/></svg></button>
 </div>
+
+<aside id="rail" aria-label="Sidebar">
+  <div id="pins" style="display:flex;flex-direction:column;gap:8px;align-items:center"></div>
+  <button class="add" id="addPin" title="Add this page to the sidebar (⇧⌘D). Click an icon to open it in the side panel, double-click to open it in a tab." aria-label="Add page to sidebar">+</button>
+</aside>
+<div id="zones"><div class="z" data-z="left">Split: left</div><div class="z" data-z="right">Split: right</div></div>
+<div id="railzone">Add to sidebar</div>
+<div id="ghost"></div>
+<div id="marker"></div>
 
 <div class="divider split" id="splitDiv"></div>
 <div class="divider" id="panelDiv"></div>
@@ -167,8 +196,19 @@ function render(s) {
   $("panel").classList.toggle("on", !!p.panel_open);
   $("vert").classList.toggle("on", !!p.vertical_tabs);
 
-  // dividers in the gaps
+  // sidebar rail with pinned sites
   const g = s.geometry;
+  const rail = $("rail");
+  if (g && g.rail) {
+    Object.assign(rail.style, { display: "flex", left: g.rail.x + "px", top: g.rail.y + "px", width: g.rail.w + "px", height: g.rail.h + "px" });
+    $("pins").innerHTML = (p.panels || []).map(it => {
+      let h = 0; for (const c of it.title || it.url) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+      const on = p.panel_open && p.panel_url === it.url;
+      return `<button class="pin ${on ? "on" : ""}" data-pin="${esc(it.url)}" title="${esc(it.title)}. Click: side panel · Double-click: new tab" style="background:hsl(${[4, 28, 150, 200, 222, 262, 320, 175][h % 8]} 45% 42%)">${esc((it.title || "?").replace(/^www\./, "")[0])}<span class="rm" data-rm="${esc(it.url)}" title="Remove from sidebar">✕</span></button>`;
+    }).join("");
+  } else rail.style.display = "none";
+
+  // dividers in the gaps
   if (g) {
     const GAP = 6;
     place($("splitDiv"), splitOn && g.panes.length === 2 ? { x: g.panes[0].x + g.panes[0].w, y: g.content.y, w: GAP, h: g.content.h } : null);
@@ -178,6 +218,7 @@ function render(s) {
 
 // ---- clicks ----
 document.addEventListener("click", e => {
+  if (suppressClick) return;
   const x = e.target.closest("[data-close]");
   if (x) { invoke("close_tab", { id: Number(x.dataset.close) }); return; }
   if (e.target.closest("[data-new]")) { invoke("new_tab", {}).then(() => $("addr").focus()); return; }
@@ -194,6 +235,91 @@ $("split").onclick = () => invoke("ui_action", { action: "split" });
 $("panel").onclick = () => invoke("ui_action", { action: "panel" });
 $("vert").onclick = () => invoke("ui_action", { action: "vertical" });
 $("star").onclick = async () => toast((await invoke("toggle_bookmark")) ? "Bookmarked" : "Bookmark removed");
+
+// ---- sidebar rail: one click opens in the side panel, two clicks open a tab ----
+let pinTimer = null;
+$("pins").addEventListener("click", e => {
+  const rm = e.target.closest("[data-rm]");
+  if (rm) { e.stopPropagation(); invoke("sidebar", { action: "remove", url: rm.dataset.rm }); return; }
+  const pin = e.target.closest("[data-pin]"); if (!pin) return;
+  const url = pin.dataset.pin;
+  if (pinTimer) { clearTimeout(pinTimer); pinTimer = null; invoke("sidebar", { action: "tab", url }); return; }
+  pinTimer = setTimeout(() => { pinTimer = null; invoke("sidebar", { action: "open", url }); }, 260);
+});
+$("addPin").onclick = () => invoke("sidebar", { action: "add" }).catch(err => toast(String(err)));
+
+// ---- drag tabs: reorder, drop on the page to split, drop on the sidebar to pin ----
+let drag = null, suppressClick = false;
+const inRect = (x, y, r, pad = 0) => r && x >= r.x - pad && x <= r.x + r.w + pad && y >= r.y - pad && y <= r.y + r.h + pad;
+const domRect = el => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
+function tabList() { return document.querySelector(document.body.classList.contains("vertical") ? "#side .tabs" : "#strip .tabs"); }
+function placeBox(el, r, display) { Object.assign(el.style, { display, left: r.x + "px", top: r.y + "px", width: r.w + "px", height: r.h + "px" }); }
+
+document.addEventListener("pointerdown", e => {
+  const t = e.target.closest(".tab");
+  if (!t || e.button !== 0 || e.target.closest("[data-close]")) return;
+  drag = { id: Number(t.dataset.id), el: t, x0: e.clientX, y0: e.clientY, started: false, overPage: false, zone: null, before: null };
+  t.setPointerCapture(e.pointerId);
+});
+document.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const { clientX: x, clientY: y } = e;
+  if (!drag.started) {
+    if (Math.hypot(x - drag.x0, y - drag.y0) < 6) return;
+    drag.started = true;
+    drag.el.classList.add("dragging");
+    $("ghost").textContent = drag.el.querySelector(".t")?.textContent || "Tab";
+    $("ghost").style.display = "block";
+  }
+  Object.assign($("ghost").style, { left: x + 12 + "px", top: y + 10 + "px" });
+
+  const g = state.geometry || {};
+  const side = g.rail ? { x: (g.panel || g.rail).x, y: g.rail.y, w: g.width - (g.panel || g.rail).x, h: g.rail.h } : null;
+  const overPage = inRect(x, y, g.content) || inRect(x, y, side);
+  if (overPage !== drag.overPage) {
+    drag.overPage = overPage;
+    invoke("tab_drag", { action: overPage ? "over_page" : "end" });
+    if (overPage) { placeBox($("zones"), g.content, "grid"); if (side) { placeBox($("railzone"), side, "grid"); $("railzone").classList.toggle("narrow", side.w < 120); } }
+    else { $("zones").style.display = "none"; $("railzone").style.display = "none"; }
+  }
+  // which target is under the pointer
+  document.querySelectorAll(".z, #railzone").forEach(z => z.classList.remove("hot"));
+  $("marker").style.display = "none";
+  drag.zone = null;
+  if (side && inRect(x, y, side)) { drag.zone = "sidebar"; $("railzone").classList.add("hot"); }
+  else if (inRect(x, y, g.content)) {
+    drag.zone = x < g.content.x + g.content.w / 2 ? "left" : "right";
+    document.querySelector(`.z[data-z="${drag.zone}"]`).classList.add("hot");
+  } else {
+    const list = tabList();
+    if (inRect(x, y, domRect(list), 14)) {
+      const vertical = document.body.classList.contains("vertical");
+      const others = [...list.querySelectorAll(".tab")].filter(el => el !== drag.el);
+      const next = others.find(el => { const r = el.getBoundingClientRect(); return vertical ? y < r.top + r.height / 2 : x < r.left + r.width / 2; });
+      drag.zone = "move";
+      drag.before = next ? Number(next.dataset.id) : null;
+      const ref = (next || others[others.length - 1] || drag.el).getBoundingClientRect();
+      const m = $("marker");
+      if (vertical) placeBox(m, { x: ref.left, y: (next ? ref.top : ref.bottom) - 1, w: ref.width, h: 2 }, "block");
+      else placeBox(m, { x: (next ? ref.left : ref.right) - 1, y: ref.top, w: 2, h: ref.height }, "block");
+    }
+  }
+});
+function endDrag() {
+  if (!drag) return;
+  const d = drag; drag = null;
+  d.el.classList.remove("dragging");
+  ["ghost", "marker", "zones", "railzone"].forEach(id => $(id).style.display = "none");
+  if (!d.started) return;
+  suppressClick = true; setTimeout(() => suppressClick = false, 50);
+  if (d.zone === "move") invoke("tab_drag", { action: "move", id: d.id, before: d.before });
+  if (d.zone === "left" || d.zone === "right") invoke("tab_drag", { action: "split", id: d.id, side: d.zone });
+  if (d.zone === "sidebar") invoke("tab_drag", { action: "sidebar", id: d.id });
+  invoke("tab_drag", { action: "end" });
+}
+document.addEventListener("pointerup", endDrag);
+document.addEventListener("pointercancel", endDrag);
+document.addEventListener("keydown", e => { if (e.key === "Escape" && drag) { drag.zone = null; endDrag(); } });
 
 // ---- address bar: inline autocomplete from history and bookmarks ----
 const addr = $("addr");

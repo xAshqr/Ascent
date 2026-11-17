@@ -71,6 +71,10 @@ struct Browser {
     next_id: u32,
     /// Recently closed tabs (url, workspace), newest last, for Cmd+Shift+T
     closed: Vec<(String, String)>,
+    /// A tab is being dragged over the page area: websites are hidden so drop zones show
+    dragging: bool,
+    /// What the side panel webview currently has loaded
+    panel_loaded: Option<String>,
 }
 
 impl Default for Browser {
@@ -84,6 +88,8 @@ impl Default for Browser {
             last_in: HashMap::new(),
             next_id: 0,
             closed: Vec::new(),
+            dragging: false,
+            panel_loaded: None,
         }
     }
 }
@@ -119,9 +125,21 @@ struct Download {
     state: String,
 }
 
+/// A site pinned to the sidebar: one click opens it in the side panel, double-click in a tab.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+struct PanelItem {
+    url: String,
+    title: String,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 struct Prefs {
+    /// Show the sidebar of panel icons on the right
+    rail: bool,
+    panels: Vec<PanelItem>,
+    /// What the side panel shows
+    panel_url: String,
     /// "auto", "light" or "dark"
     theme: String,
     accent: String,
@@ -135,6 +153,12 @@ struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Prefs {
+            rail: true,
+            panels: vec![PanelItem {
+                url: PANEL_URL.into(),
+                title: "Claude".into(),
+            }],
+            panel_url: PANEL_URL.into(),
             theme: "auto".into(),
             accent: "#d52b1e".into(),
             vertical_tabs: false,
@@ -330,7 +354,7 @@ fn window_geometry(app: &AppHandle) -> geometry::Geometry {
             Some((s.width, s.height))
         })
         .unwrap_or((1280.0, 820.0));
-    geometry::compute(w, h, p.vertical_tabs, p.panel_open, split)
+    geometry::compute(w, h, p.vertical_tabs, p.panel_open, split, p.rail)
 }
 
 fn snapshot(app: &AppHandle) -> Snapshot {
@@ -578,7 +602,9 @@ fn layout(app: &AppHandle) {
     }
     let st = app.state::<AppState>();
     let b = st.browser.lock().unwrap();
+    let dragging = b.dragging;
     let shown: Vec<u32> = match b.showing_split() {
+        _ if dragging => Vec::new(),
         Some((l, r)) if g.panes.len() == 2 => vec![l, r],
         _ => b.active.into_iter().collect(),
     };
@@ -599,7 +625,7 @@ fn layout(app: &AppHandle) {
     }
     drop(b);
     if let Some(panel) = app.get_webview("panel") {
-        match g.panel {
+        match g.panel.filter(|_| !dragging) {
             Some(r) => {
                 let _ = panel.set_position(LogicalPosition::new(r.x, r.y));
                 let _ = panel.set_size(LogicalSize::new(r.w, r.h));
@@ -998,28 +1024,165 @@ fn toggle_split(app: &AppHandle) {
     refresh(app);
 }
 
-fn toggle_panel(app: &AppHandle) {
-    let open = !prefs(app).panel_open;
-    update_prefs(app, |p| p.panel_open = open);
-    if open && app.get_webview("panel").is_none() {
-        if let (Some(window), Ok(url)) = (app.get_window("main"), Url::parse(PANEL_URL)) {
-            let new_window_app = app.clone();
-            let builder = WebviewBuilder::new("panel", WebviewUrl::External(url))
-                .on_new_window(move |url, _| handle_new_window(&new_window_app, url, None));
-            #[cfg(target_os = "macos")]
-            let builder = builder.user_agent(SAFARI_UA);
-            let _ = window.add_child(
-                builder,
-                LogicalPosition::new(0.0, 80.0),
-                LogicalSize::new(geometry::PANEL_W, 600.0),
-            );
+/// Opens the side panel showing `url` (creating the panel the first time).
+fn show_panel(app: &AppHandle, url: &str) {
+    let Ok(target) = Url::parse(url) else {
+        return;
+    };
+    update_prefs(app, |p| {
+        p.panel_open = true;
+        p.panel_url = url.to_string();
+    });
+    match app.get_webview("panel") {
+        None => {
+            if let Some(window) = app.get_window("main") {
+                let new_window_app = app.clone();
+                let builder = WebviewBuilder::new("panel", WebviewUrl::External(target))
+                    .on_new_window(move |url, _| handle_new_window(&new_window_app, url, None));
+                #[cfg(target_os = "macos")]
+                let builder = builder.user_agent(SAFARI_UA);
+                let _ = window.add_child(
+                    builder,
+                    LogicalPosition::new(0.0, 80.0),
+                    LogicalSize::new(geometry::PANEL_W, 600.0),
+                );
+            }
+        }
+        Some(panel) => {
+            let loaded = app
+                .state::<AppState>()
+                .browser
+                .lock()
+                .unwrap()
+                .panel_loaded
+                .clone();
+            if loaded.as_deref() != Some(url) {
+                let _ = panel.navigate(target);
+            }
         }
     }
+    app.state::<AppState>().browser.lock().unwrap().panel_loaded = Some(url.to_string());
     refresh(app);
-    if open {
-        if let Some(p) = app.get_webview("panel") {
-            let _ = p.set_focus();
+    if let Some(p) = app.get_webview("panel") {
+        let _ = p.set_focus();
+    }
+}
+
+fn hide_panel(app: &AppHandle) {
+    update_prefs(app, |p| p.panel_open = false);
+    refresh(app);
+}
+
+fn toggle_panel(app: &AppHandle) {
+    let p = prefs(app);
+    if p.panel_open {
+        hide_panel(app);
+    } else {
+        show_panel(app, &p.panel_url);
+    }
+}
+
+/// Sidebar icon clicked once: show it in the panel, or close the panel if it's already showing.
+fn panel_click(app: &AppHandle, url: &str) {
+    let p = prefs(app);
+    if p.panel_open && p.panel_url == url {
+        hide_panel(app);
+    } else {
+        show_panel(app, url);
+    }
+}
+
+/// Pins a page to the sidebar (the current tab if no url is given).
+fn add_panel_item(app: &AppHandle, url: Option<String>) -> Result<(), String> {
+    let (url, title) = match url {
+        Some(u) => {
+            let t = short_title(&u);
+            (u, t)
         }
+        None => {
+            let st = app.state::<AppState>();
+            let b = st.browser.lock().unwrap();
+            let t = b
+                .active
+                .and_then(|id| b.tabs.iter().find(|t| t.id == id))
+                .ok_or("No tab open")?;
+            (t.url.clone(), t.title.clone())
+        }
+    };
+    if !url.starts_with("http") {
+        return Err("Only websites can go in the sidebar".into());
+    }
+    let mut added = false;
+    update_prefs(app, |p| {
+        if !p.panels.iter().any(|x| x.url == url) {
+            p.panels.push(PanelItem { url, title });
+            added = true;
+        }
+    });
+    let _ = app.emit_to(
+        "ui",
+        "toast",
+        if added {
+            "Added to sidebar"
+        } else {
+            "Already in sidebar"
+        },
+    );
+    emit_state(app);
+    Ok(())
+}
+
+/// Drag and drop: put tab `id` before tab `before` (or at the end of its workspace).
+fn move_tab(app: &AppHandle, id: u32, before: Option<u32>) {
+    {
+        let st = app.state::<AppState>();
+        let mut b = st.browser.lock().unwrap();
+        let Some(from) = b.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        let tab = b.tabs.remove(from);
+        let to = match before.and_then(|bid| b.tabs.iter().position(|t| t.id == bid)) {
+            Some(i) => i,
+            None => b
+                .tabs
+                .iter()
+                .rposition(|t| t.workspace == tab.workspace)
+                .map(|i| i + 1)
+                .unwrap_or(b.tabs.len()),
+        };
+        b.tabs.insert(to, tab);
+    }
+    emit_state(app);
+}
+
+/// Drag and drop: a tab dropped on the left or right half of the page opens split view.
+fn drop_split(app: &AppHandle, id: u32, side: &str) {
+    let ok = {
+        let st = app.state::<AppState>();
+        let mut b = st.browser.lock().unwrap();
+        let ws = b.workspace.clone();
+        let other = if b.active == Some(id) {
+            b.previous
+                .filter(|p| *p != id && b.tabs.iter().any(|t| t.id == *p && t.workspace == ws))
+                .or_else(|| {
+                    let found = b.visible().map(|t| t.id).find(|t| *t != id);
+                    found
+                })
+        } else {
+            b.active
+        };
+        match other {
+            Some(o) => {
+                b.split = Some(if side == "left" { (id, o) } else { (o, id) });
+                true
+            }
+            None => false,
+        }
+    };
+    if ok {
+        activate(app, id);
+    } else {
+        let _ = app.emit_to("ui", "toast", "Open another tab to split with");
     }
 }
 
@@ -1275,6 +1438,80 @@ fn allow_site(app: AppHandle, url: String) -> Result<(), String> {
     Ok(())
 }
 
+#[tauri::command]
+fn sidebar(app: AppHandle, action: String, url: Option<String>) -> Result<(), String> {
+    match action.as_str() {
+        "open" => panel_click(&app, url.as_deref().unwrap_or(PANEL_URL)),
+        "tab" => {
+            let u = url
+                .as_deref()
+                .and_then(|u| Url::parse(u).ok())
+                .ok_or("Bad address")?;
+            open_tab(&app, WebviewUrl::External(u))?;
+        }
+        "add" => add_panel_item(&app, url)?,
+        "remove" => {
+            let u = url.unwrap_or_default();
+            update_prefs(&app, |p| p.panels.retain(|x| x.url != u));
+            emit_state(&app);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// Tab drag and drop from the ui.
+#[tauri::command]
+fn tab_drag(
+    app: AppHandle,
+    action: String,
+    id: Option<u32>,
+    before: Option<u32>,
+    side: Option<String>,
+) {
+    match action.as_str() {
+        // hide websites so the drop zones on the page area are visible (or show them again)
+        "over_page" | "end" => {
+            let on = action == "over_page";
+            let changed = {
+                let st = app.state::<AppState>();
+                let mut b = st.browser.lock().unwrap();
+                let changed = b.dragging != on;
+                b.dragging = on;
+                changed
+            };
+            if changed {
+                refresh(&app);
+            }
+        }
+        "move" => {
+            if let Some(id) = id {
+                move_tab(&app, id, before);
+            }
+        }
+        "split" => {
+            if let Some(id) = id {
+                drop_split(&app, id, side.as_deref().unwrap_or("right"));
+            }
+        }
+        "sidebar" => {
+            if let Some(id) = id {
+                let url = app
+                    .state::<AppState>()
+                    .browser
+                    .lock()
+                    .unwrap()
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == id)
+                    .map(|t| t.url.clone());
+                let _ = add_panel_item(&app, url);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// Toolbar and sidebar actions: workspaces, split, panel, vertical tabs.
 #[tauri::command]
 fn ui_action(app: AppHandle, action: String) {
@@ -1282,6 +1519,10 @@ fn ui_action(app: AppHandle, action: String) {
         "study" | "life" => switch_workspace(&app, &action),
         "split" => toggle_split(&app),
         "panel" => toggle_panel(&app),
+        "rail" => {
+            update_prefs(&app, |p| p.rail = !p.rail);
+            refresh(&app);
+        }
         "vertical" => {
             update_prefs(&app, |p| p.vertical_tabs = !p.vertical_tabs);
             refresh(&app);
@@ -1344,7 +1585,13 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             "Alt+CmdOrCtrl+S",
         )?)
         .item(&item("vertical", "Vertical Tabs", "Alt+CmdOrCtrl+V")?)
-        .item(&item("panel", "Claude Side Panel", "Shift+CmdOrCtrl+L")?)
+        .item(&item("panel", "Side Panel", "Shift+CmdOrCtrl+L")?)
+        .item(&plain("rail", "Show or Hide Sidebar")?)
+        .item(&item(
+            "add_panel",
+            "Add Page to Sidebar",
+            "Shift+CmdOrCtrl+D",
+        )?)
         .separator()
         .item(&appearance)
         .item(&accent_menu.build()?)
@@ -1463,6 +1710,15 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
                 refresh(app);
             }
             "panel" => toggle_panel(app),
+            "rail" => {
+                update_prefs(app, |p| p.rail = !p.rail);
+                refresh(app);
+            }
+            "add_panel" => {
+                if let Err(e) = add_panel_item(app, None) {
+                    let _ = app.emit_to("ui", "toast", e);
+                }
+            }
             "ws_study" => switch_workspace(app, "study"),
             "ws_life" => switch_workspace(app, "life"),
             "focus_toggle" => {
@@ -1592,9 +1848,8 @@ fn main() {
                 }
             }
             if panel_was_open {
-                // reopen the panel: toggle twice would close it, so mark closed then toggle
-                update_prefs(&handle, |p| p.panel_open = false);
-                toggle_panel(&handle);
+                let url = prefs(&handle).panel_url;
+                show_panel(&handle, &url);
             }
 
             let resize_handle = handle.clone();
@@ -1623,7 +1878,9 @@ fn main() {
             suggest,
             home_data,
             allow_site,
-            ui_action
+            ui_action,
+            sidebar,
+            tab_drag
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");
