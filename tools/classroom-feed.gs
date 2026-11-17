@@ -11,6 +11,8 @@
  *  2. Delete what's there and paste this whole file.
  *  3. Change TOKEN below to a long random string (mash the keyboard, 30+ letters/numbers).
  *  4. Left sidebar: Services (+) -> "Google Classroom API" -> Add.
+ *     Then Project Settings (gear) -> tick "Show appsscript.json manifest file in editor", open
+ *     appsscript.json and add the "oauthScopes" list shown at the bottom of this file.
  *  5. Choose the function "test" at the top and click Run. Allow access when Google asks.
  *     The log should say how many assignments it found.
  *  6. Deploy -> New deployment -> type "Web app". Execute as: Me. Who has access: Anyone.
@@ -25,6 +27,7 @@
 const TOKEN = 'CHANGE-ME-to-a-long-random-string';
 const DAYS_BACK = 21;     // include work due up to 3 weeks ago (for overdue items)
 const DAYS_AHEAD = 120;   // and up to 4 months ahead
+const SKIPPED = [];       // classes the API wouldn't show (reported by test)
 
 function doGet(e) {
   if (!e || !e.parameter || e.parameter.token !== TOKEN || TOKEN.indexOf('CHANGE-ME') === 0) {
@@ -37,7 +40,9 @@ function doGet(e) {
 function test() {
   const ics = buildCalendar_();
   const n = (ics.match(/BEGIN:VEVENT/g) || []).length;
-  Logger.log('Found ' + n + ' assignments with due dates. First lines:\n' + ics.split('\r\n').slice(0, 14).join('\n'));
+  Logger.log('Found ' + n + ' assignments with due dates.');
+  if (SKIPPED.length) Logger.log('Skipped ' + SKIPPED.length + ' class(es):\n' + SKIPPED.join('\n'));
+  Logger.log('First lines:\n' + ics.split('\r\n').slice(0, 14).join('\n'));
 }
 
 function buildCalendar_() {
@@ -45,7 +50,14 @@ function buildCalendar_() {
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Ascent//Classroom feed//EN', 'X-WR-CALNAME:Classroom'];
   const courses = listAll_(t => Classroom.Courses.list({ studentId: 'me', courseStates: ['ACTIVE'], pageToken: t }), 'courses');
   courses.forEach(course => {
-    const work = listAll_(t => Classroom.Courses.CourseWork.list(course.id, { pageToken: t, pageSize: 100 }), 'courseWork');
+    let work;
+    try {
+      work = listAll_(t => Classroom.Courses.CourseWork.list(course.id, { pageToken: t, pageSize: 100 }), 'courseWork');
+    } catch (err) {
+      // some classes don't let students list their work through the API; skip them, keep the rest
+      SKIPPED.push(course.name + ' (' + String(err.message || err).slice(0, 80) + ')');
+      return;
+    }
     work.forEach(w => {
       if (!w.dueDate) return;
       const d = w.dueDate, t = w.dueTime || {};
@@ -96,3 +108,15 @@ function stamp_(ms) {
   return pad_(x.getUTCFullYear(), 4) + pad_(x.getUTCMonth() + 1, 2) + pad_(x.getUTCDate(), 2) + 'T' +
     pad_(x.getUTCHours(), 2) + pad_(x.getUTCMinutes(), 2) + '00Z';
 }
+
+/*
+ * appsscript.json: add this inside the outer { } (keep what's already there, add a comma before it):
+ *
+ *  "oauthScopes": [
+ *    "https://www.googleapis.com/auth/classroom.courses.readonly",
+ *    "https://www.googleapis.com/auth/classroom.coursework.me.readonly"
+ *  ]
+ *
+ * These are the student "see my own classes and my own work" permissions. Without them Apps
+ * Script may ask for teacher-level access, which Google refuses for students.
+ */
