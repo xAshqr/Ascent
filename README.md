@@ -36,6 +36,10 @@ Builds Ascent.app and copies it to Applications. Run this again after each updat
 | ⌥⌘V | Vertical tabs on/off |
 | ⇧⌘L | Side panel on/off |
 | ⇧⌘D | Add this page to the sidebar |
+| ⇧⌘H | Study lobby |
+| ⇧⌘S | Save this page to Study resources |
+
+**Study lobby** (⇧⌘H, or the card on the home page): your subjects drawn as a ridge, each peak as high as its grade, today's top 3 tasks (deadlines in the next 48 hours come first), weekly targets, and what's due in the next 7 days. **Resources** holds past papers, mark schemes, notes and videos per subject and topic, with your best score on each paper. Press ⇧⌘S on any page to save it, then file it under a subject. Review, Log session, Decks and Setup work as in v0; import your v0 data from Setup. Saved in `study.json` (previous version in `study.prev.json`).
 
 **This week:** the home page shows everything due this week from your calendar feeds (ManageBac, Google Classroom class calendars, any iCal link), colour-coded, with overdue items on top and a tick box to mark things done. Add feeds on the Calendars page (link on the home page). Feeds refresh every 30 minutes; links stay on your Mac.
 

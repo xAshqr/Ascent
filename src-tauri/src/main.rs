@@ -303,6 +303,9 @@ struct Store {
     /// Calendar items ticked off as done (by uid)
     #[serde(default)]
     done_items: Vec<String>,
+    /// Pages saved with Shift+Cmd+S, waiting to be filed under a subject in the Study lobby
+    #[serde(default)]
+    study_inbox: Vec<Entry>,
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -326,6 +329,8 @@ struct AppState {
     icons_path: PathBuf,
     calendar: Mutex<CalCache>,
     calendar_path: PathBuf,
+    /// The Study lobby's data: setup, sessions, cards, resources
+    study_path: PathBuf,
 }
 
 #[derive(Clone, Serialize)]
@@ -369,6 +374,7 @@ fn short_title(url: &str) -> String {
         _ if url.contains("blocked.html") => "Blocked".into(),
         _ if url.contains("tests.html") => "Phase 1 tests".into(),
         _ if url.contains("calendars.html") => "Calendars".into(),
+        _ if url.contains("study.html") => "Study".into(),
         _ => "New tab".into(),
     }
 }
@@ -2104,6 +2110,78 @@ fn space_menu(app: AppHandle, parent: String, x: f64, y: f64) -> Result<(), Stri
     popup_spaces(&app, &parent, x, y).map_err(|e| e.to_string())
 }
 
+// ---------- study lobby ----------
+
+/// The lobby's saved data (null the first time) and the pages waiting in the inbox.
+#[tauri::command]
+fn study_load(app: AppHandle) -> serde_json::Value {
+    let st = app.state::<AppState>();
+    let data = fs::read_to_string(&st.study_path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .unwrap_or(serde_json::Value::Null);
+    let inbox = st.store.lock().unwrap().study_inbox.clone();
+    serde_json::json!({ "data": data, "inbox": inbox })
+}
+
+/// Saves the lobby's data. The previous version is kept as study.prev.json, and the file is
+/// written to a temporary name first, so a crash mid-save can't leave a half-written file.
+#[tauri::command]
+fn study_save(app: AppHandle, data: serde_json::Value) -> Result<(), String> {
+    if !data.is_object() {
+        return Err("Nothing to save".into());
+    }
+    let st = app.state::<AppState>();
+    let path = &st.study_path;
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string(&data).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, json).map_err(|e| e.to_string())?;
+    if path.exists() {
+        let _ = fs::copy(path, path.with_extension("prev.json"));
+    }
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn study_inbox_remove(app: AppHandle, url: String) {
+    let st = app.state::<AppState>();
+    st.store
+        .lock()
+        .unwrap()
+        .study_inbox
+        .retain(|e| e.url != url);
+    save_store(&st);
+}
+
+/// Shift+Cmd+S: put the current page in the Study lobby's inbox.
+fn save_page_to_study(app: &AppHandle) -> &'static str {
+    let st = app.state::<AppState>();
+    let (url, title) = {
+        let b = st.browser.lock().unwrap();
+        match b.active.and_then(|id| b.tabs.iter().find(|t| t.id == id)) {
+            Some(t) if t.url.starts_with("http") => (t.url.clone(), t.title.clone()),
+            _ => return "Open a web page first, then save it",
+        }
+    };
+    {
+        let mut s = st.store.lock().unwrap();
+        if s.study_inbox.iter().any(|e| e.url == url) {
+            return "Already waiting in your Study inbox";
+        }
+        s.study_inbox.push(Entry {
+            url,
+            title,
+            at: now_ms(),
+        });
+    }
+    save_store(&st);
+    let _ = app.emit("study_inbox", ());
+    "Saved to Study resources. File it under a subject in the Study lobby"
+}
+
 #[tauri::command]
 fn calendar_data(app: AppHandle) -> serde_json::Value {
     let st = app.state::<AppState>();
@@ -2413,6 +2491,11 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
     let bookmarks = SubmenuBuilder::new(app, "Bookmarks")
         .item(&item("bookmark", "Add or Remove Bookmark", "CmdOrCtrl+D")?)
         .item(&item(
+            "save_study",
+            "Save Page to Study Resources",
+            "Shift+CmdOrCtrl+S",
+        )?)
+        .item(&item(
             "show_bookmarks",
             "Show Bookmarks",
             "Alt+CmdOrCtrl+B",
@@ -2420,6 +2503,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     let workspaces = SubmenuBuilder::new(app, "Workspace")
         .item(&item("ws_study", "Study", "Alt+CmdOrCtrl+1")?)
+        .item(&item("open_study", "Study Lobby", "Shift+CmdOrCtrl+H")?)
         .item(&item("ws_life", "Life", "Alt+CmdOrCtrl+2")?)
         .separator()
         .item(&plain(
@@ -2491,6 +2575,11 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             }
             "show_library" | "show_bookmarks" => open_app_page(app, "library.html"),
             "show_downloads" => open_app_page(app, "downloads.html"),
+            "open_study" => open_app_page(app, "study.html"),
+            "save_study" => {
+                let msg = save_page_to_study(app);
+                let _ = app.emit_to("ui", "toast", msg);
+            }
             "reopen_tab" => {
                 let last = app.state::<AppState>().browser.lock().unwrap().closed.pop();
                 match last {
@@ -2647,6 +2736,7 @@ fn main() {
             let store_path = handle.path().app_data_dir()?.join("store.json");
             let icons_path = handle.path().app_data_dir()?.join("icons.json");
             let calendar_path = handle.path().app_data_dir()?.join("calendar.json");
+            let study_path = handle.path().app_data_dir()?.join("study.json");
             let store: Store = fs::read_to_string(&store_path)
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
@@ -2684,6 +2774,7 @@ fn main() {
                         .unwrap_or_default(),
                 ),
                 calendar_path,
+                study_path,
             });
             let calendar_handle = handle.clone();
             std::thread::spawn(move || calendar_loop(calendar_handle));
@@ -2788,7 +2879,10 @@ fn main() {
             calendar_data,
             calendar_feed,
             toggle_done,
-            classroom_script
+            classroom_script,
+            study_load,
+            study_save,
+            study_inbox_remove
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");
@@ -2819,6 +2913,7 @@ mod tests {
         );
         assert_eq!(short_title("tauri://localhost/start.html"), "New tab");
         assert_eq!(short_title("downloads.html"), "Downloads");
+        assert_eq!(short_title("tauri://localhost/study.html"), "Study");
         assert_eq!(
             short_title("http://tauri.localhost/library.html"),
             "Library"
