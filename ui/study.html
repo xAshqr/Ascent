@@ -798,6 +798,11 @@ function whenText(d) {
       const g = sortResource(e, subjects(), S.classMap);
       if (g.sure && g.subject) { addResource(e, g.subject, g.topic, true); filed++; await removeFromInbox({ ...e, source: "ascent" }); }
     }
+    // Classroom items waiting from before: file the ones Ascent is now sure about (new sections, learned classes)
+    for (const e of [...S.pending]) {
+      const g = sortResource(e, subjects(), S.classMap);
+      if (g.sure && g.subject) { addResource(e, g.subject, g.topic, true); S.pending = S.pending.filter(x => x.key !== e.key); filed++; }
+    }
     if (filed) { save(); setStatus(`Filed ${filed} new resource${filed === 1 ? "" : "s"} by itself`); render(); }
   }
   let syncing = false;
