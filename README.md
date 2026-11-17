@@ -37,8 +37,10 @@ Builds Ascent.app and copies it to Applications. Run this again after each updat
 | ⇧⌘L | Side panel on/off |
 | ⇧⌘D | Add this page to the sidebar |
 
+**Spaces:** hover Study or Life to see its spaces (e.g. Study > Physics, Maths, French) and make new ones with "+ New space". Each space keeps its own tabs. Deleting a space moves its tabs back to Main. Study blocking applies to every Study space.
+
 **Drag and drop:** drag a tab along the bar and it slides into place, Safari-style. Pull it well away from the bar and it comes loose: drop it on the left or right half of the page to split, or on the sidebar to pin it. Drag the line between split panes, or the side panel's edge, to resize. In the sidebar, click an icon to open it in the side panel, double-click to open it in a tab.
-| ⌥⌘1 / ⌥⌘2 | Study / Life workspace |
+| ⌥⌘1 / ⌥⌘2 | Study / Life workspace (returns to the space you last used) |
 
 Appearance (light/dark/auto) and accent colour are in the View menu. Distraction blocking for the Study workspace is in the Workspace menu.
 | ⌘⇧] / ⌘⇧[ | Next / previous tab |

@@ -68,6 +68,8 @@ struct Browser {
     workspace: String,
     /// Last active tab per workspace
     last_in: HashMap<String, u32>,
+    /// Last used space inside Study and inside Life
+    last_space: HashMap<String, String>,
     next_id: u32,
     /// Recently closed tabs (url, workspace), newest last, for Cmd+Shift+T
     closed: Vec<(String, String)>,
@@ -86,6 +88,7 @@ impl Default for Browser {
             split: None,
             workspace: "study".into(),
             last_in: HashMap::new(),
+            last_space: HashMap::new(),
             next_id: 0,
             closed: Vec::new(),
             dragging: false,
@@ -125,6 +128,32 @@ struct Download {
     state: String,
 }
 
+/// A space inside Study or Life (e.g. Study > Physics). Its id is "study:physics".
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+struct Space {
+    id: String,
+    parent: String,
+    name: String,
+}
+
+/// "study:physics" -> "study"
+fn parent_of(ws: &str) -> &str {
+    ws.split(':').next().unwrap_or(ws)
+}
+
+/// "physics & chem!" -> "physics-chem"
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.trim().to_lowercase().chars() {
+        if c.is_alphanumeric() {
+            out.push(c);
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_string()
+}
+
 /// A site pinned to the sidebar: one click opens it in the side panel, double-click in a tab.
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct PanelItem {
@@ -137,6 +166,8 @@ struct PanelItem {
 struct Prefs {
     /// Show the sidebar of panel icons on the right
     rail: bool,
+    /// Spaces inside Study and Life
+    spaces: Vec<Space>,
     panels: Vec<PanelItem>,
     /// What the side panel shows
     panel_url: String,
@@ -158,6 +189,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Prefs {
             rail: true,
+            spaces: Vec::new(),
             panels: vec![PanelItem {
                 url: PANEL_URL.into(),
                 title: "Claude".into(),
@@ -500,7 +532,7 @@ fn block_reason(app: &AppHandle, tab: Option<u32>, url: &Url) -> Option<&'static
             .unwrap()
             .tabs
             .iter()
-            .any(|t| t.id == id && t.workspace == "study")
+            .any(|t| t.id == id && parent_of(&t.workspace) == "study")
     });
     if in_study {
         let p = prefs(app);
@@ -895,6 +927,7 @@ fn activate(app: &AppHandle, id: u32) {
         }
         b.active = Some(id);
         b.workspace = ws.clone();
+        b.last_space.insert(parent_of(&ws).to_string(), ws.clone());
         b.last_in.insert(ws, id);
     }
     refresh(app);
@@ -972,8 +1005,49 @@ fn cycle(app: &AppHandle, step: i32) {
     activate(app, target);
 }
 
+fn space_exists(app: &AppHandle, ws: &str) -> bool {
+    WORKSPACES.contains(&ws) || prefs(app).spaces.iter().any(|sp| sp.id == ws)
+}
+
+/// "Study", "Study · Physics"
+fn space_label(app: &AppHandle, ws: &str) -> String {
+    let top = if parent_of(ws) == "life" {
+        "Life"
+    } else {
+        "Study"
+    };
+    match prefs(app).spaces.iter().find(|sp| sp.id == ws) {
+        Some(sp) => format!("{top} · {}", sp.name),
+        None => top.to_string(),
+    }
+}
+
+/// Switch to a space. "study" or "life" alone goes back to the space you last used in it.
 fn switch_workspace(app: &AppHandle, ws: &str) {
-    if !WORKSPACES.contains(&ws) {
+    let ws = if WORKSPACES.contains(&ws) {
+        let last = app
+            .state::<AppState>()
+            .browser
+            .lock()
+            .unwrap()
+            .last_space
+            .get(ws)
+            .cloned();
+        match last {
+            Some(l) if space_exists(app, &l) => l,
+            _ => ws.to_string(),
+        }
+    } else if space_exists(app, ws) {
+        ws.to_string()
+    } else {
+        return;
+    };
+    open_space(app, &ws);
+}
+
+/// Shows exactly this space (no "last used" redirect).
+fn open_space(app: &AppHandle, ws: &str) {
+    if !space_exists(app, ws) {
         return;
     }
     let target = {
@@ -982,7 +1056,7 @@ fn switch_workspace(app: &AppHandle, ws: &str) {
         b.last_in
             .get(ws)
             .copied()
-            .filter(|id| b.tabs.iter().any(|t| t.id == *id))
+            .filter(|id| b.tabs.iter().any(|t| t.id == *id && t.workspace == ws))
             .or_else(|| b.tabs.iter().find(|t| t.workspace == ws).map(|t| t.id))
     };
     match target {
@@ -995,15 +1069,59 @@ fn switch_workspace(app: &AppHandle, ws: &str) {
             );
         }
     }
-    let _ = app.emit_to(
-        "ui",
-        "toast",
-        if ws == "study" {
-            "Study workspace"
-        } else {
-            "Life workspace"
-        },
-    );
+    let _ = app.emit_to("ui", "toast", space_label(app, ws));
+}
+
+/// Make a new space inside Study or Life and switch to it.
+fn create_space(app: &AppHandle, parent: &str, name: &str) -> Result<(), String> {
+    if !WORKSPACES.contains(&parent) {
+        return Err("Spaces go inside Study or Life".into());
+    }
+    let name = name.trim();
+    let base = slug(name);
+    if base.is_empty() {
+        return Err("Give the space a name".into());
+    }
+    let mut id = format!("{parent}:{base}");
+    let mut n = 2;
+    while space_exists(app, &id) {
+        id = format!("{parent}:{base}-{n}");
+        n += 1;
+    }
+    let sp = Space {
+        id: id.clone(),
+        parent: parent.to_string(),
+        name: name.chars().take(24).collect(),
+    };
+    update_prefs(app, |p| p.spaces.push(sp));
+    open_space(app, &id);
+    Ok(())
+}
+
+/// Delete a space; its tabs move to the main Study or Life space.
+fn delete_space(app: &AppHandle, id: &str) {
+    if WORKSPACES.contains(&id) {
+        return;
+    }
+    let parent = parent_of(id).to_string();
+    update_prefs(app, |p| p.spaces.retain(|sp| sp.id != id));
+    let was_current = {
+        let st = app.state::<AppState>();
+        let mut b = st.browser.lock().unwrap();
+        for t in b.tabs.iter_mut().filter(|t| t.workspace == id) {
+            t.workspace = parent.clone();
+        }
+        b.last_in.remove(id);
+        if b.last_space.get(&parent).map(|s| s.as_str()) == Some(id) {
+            b.last_space.remove(&parent);
+        }
+        b.workspace == id
+    };
+    if was_current {
+        open_space(app, &parent);
+    } else {
+        emit_state(app);
+    }
 }
 
 /// Split the current tab with the previous one, or unsplit.
@@ -1477,6 +1595,24 @@ fn sidebar(app: AppHandle, action: String, url: Option<String>) -> Result<(), St
     Ok(())
 }
 
+/// Spaces inside Study/Life: switch, create, delete.
+#[tauri::command]
+fn space(
+    app: AppHandle,
+    action: String,
+    id: Option<String>,
+    name: Option<String>,
+) -> Result<(), String> {
+    let id = id.unwrap_or_default();
+    match action.as_str() {
+        "switch" => open_space(&app, &id),
+        "create" => create_space(&app, &id, name.as_deref().unwrap_or(""))?,
+        "delete" => delete_space(&app, &id),
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Dragging the divider between split panes ("split", value = left share) or the side panel's
 /// edge ("panel", value = width). Updates live; saved to disk when the drag ends.
 #[tauri::command]
@@ -1847,6 +1983,24 @@ fn main() {
                 }),
                 allowed: Mutex::new(HashSet::new()),
             });
+            {
+                // a space deleted last time falls back to its Study/Life parent
+                let ws = handle
+                    .state::<AppState>()
+                    .browser
+                    .lock()
+                    .unwrap()
+                    .workspace
+                    .clone();
+                if !space_exists(&handle, &ws) {
+                    let p = if WORKSPACES.contains(&parent_of(&ws)) {
+                        parent_of(&ws)
+                    } else {
+                        "study"
+                    };
+                    handle.state::<AppState>().browser.lock().unwrap().workspace = p.to_string();
+                }
+            }
             let protection_handle = handle.clone();
             std::thread::spawn(move || protection_loop(protection_handle));
 
@@ -1876,8 +2030,14 @@ fn main() {
                 for (i, u) in saved_tabs.iter().enumerate() {
                     let ws = saved_ws
                         .get(i)
-                        .filter(|w| WORKSPACES.contains(&w.as_str()))
-                        .cloned();
+                        .map(|w| {
+                            if space_exists(&handle, w) {
+                                w.clone()
+                            } else {
+                                parent_of(w).to_string()
+                            }
+                        })
+                        .filter(|w| WORKSPACES.contains(&parent_of(w)));
                     ids.push(open_tab_in(&handle, restore_target(u), ws)?);
                 }
                 if let Some(id) = ids.get(saved_active) {
@@ -1918,7 +2078,8 @@ fn main() {
             ui_action,
             sidebar,
             tab_drag,
-            resize
+            resize,
+            space
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");
@@ -1970,6 +2131,14 @@ mod tests {
         assert!(
             matches!(restore_target("tauri://localhost/blocked.html?url=x"), WebviewUrl::App(p) if p.to_string_lossy() == START_PAGE)
         );
+    }
+
+    #[test]
+    fn space_ids_are_tidy() {
+        assert_eq!(slug("Physics HL"), "physics-hl");
+        assert_eq!(slug("  Maths & Stats! "), "maths-stats");
+        assert_eq!(parent_of("study:physics"), "study");
+        assert_eq!(parent_of("life"), "life");
     }
 
     #[test]
