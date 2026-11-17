@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Phase 1 tests</title>
+<style>
+:root { --bg: #eef0ee; --surface: #fff; --ink: #15191d; --muted: #5a636d; --line: #d6dad6; --accent: #d52b1e; --good: #2c7a4b; --warn: #a8691a;
+  --body: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg: #101316; --surface: #191d21; --ink: #e7eaec; --muted: #9aa3ad; --line: #2b3136; --accent: #ff5747; --good: #5fc48d; --warn: #e2a742; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+main { max-width: 760px; margin: 0 auto; padding: 40px 16px 64px; display: grid; gap: 24px; }
+h1 { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0; }
+h2 { font-size: 22px; margin: 4px 0 0; text-wrap: balance; }
+p { margin: 0; color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 4px 16px; }
+.test { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.test:last-child { border-bottom: 0; }
+.test b { display: block; }
+.test span { font-size: 13px; color: var(--muted); }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; background: transparent; color: var(--ink); padding: 6px 10px; font: 13px var(--body); cursor: pointer; }
+.seg button[aria-pressed="true"][data-v="pass"] { background: var(--good); color: #fff; }
+.seg button[aria-pressed="true"][data-v="fail"] { background: var(--accent); color: #fff; }
+.seg button[aria-pressed="true"][data-v="meh"] { background: var(--warn); color: #fff; }
+a { color: var(--ink); }
+.links { display: flex; flex-wrap: wrap; gap: 8px; }
+.links a { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; background: var(--surface); font-size: 14px; }
+button.copy { border: 1px solid var(--ink); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 6px; font: 600 14px var(--body); cursor: pointer; }
+#out { font-size: 13px; color: var(--good); }
+kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+</style>
+</head>
+<body>
+<main>
+  <div>
+    <h1>Ascent · Phase 1</h1>
+    <h2>Test the basics before anything gets built on top</h2>
+    <p style="margin-top:8px">Try each one in a new tab (<kbd>⌘T</kbd>), then mark it here. If several fail on Mac, we switch to Electron early.</p>
+  </div>
+  <div class="links">
+    <a href="https://accounts.google.com">Google sign-in</a>
+    <a href="https://classroom.google.com">Google Classroom</a>
+    <a href="https://www.youtube.com">YouTube</a>
+    <a href="https://claude.ai">Claude</a>
+    <a href="https://claude.ai/artifact/Ffsp3RZ9r1DvFbt8nZoTd5">Ascent v0</a>
+  </div>
+  <div class="card" id="tests"></div>
+  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
+    <button class="copy" id="copy">Copy results for Claude</button><span id="out" role="status"></span>
+  </div>
+</main>
+<script>
+const TESTS = [
+  ["google", "Google sign-in", "Sign in at accounts.google.com. Does Google allow it?"],
+  ["classroom", "Google Classroom", "Open a class and a posted file."],
+  ["managebac", "ManageBac", "Type your school's ManageBac address, sign in, open a task."],
+  ["upload", "File upload", "Attach a file somewhere (ManageBac draft, Google Drive). Does the file picker open?"],
+  ["pdf", "PDFs", "Open a PDF link, e.g. a document from Classroom. Does it display?"],
+  ["download", "Downloads", "Download a file. Does it land in Downloads? A message should appear top-right."],
+  ["video", "YouTube video", "Play a video and try full screen."],
+  ["newtablinks", "Links that open new tabs", "Click a link meant to open in a new tab. Does anything happen?"],
+  ["claude", "Claude sign-in", "Sign in at claude.ai with email, then open Ascent v0."],
+  ["shortcuts", "Shortcuts", "⌘T ⌘W ⌘L ⌘R ⌘[ ⌘] ⌘D ⌘Y ⌘⇧] ⌘1–9 while a website has focus."],
+  ["copypaste", "Copy and paste", "⌘C / ⌘V in a website text box."],
+  ["print", "Printing", "⌘P on a page."]
+];
+let saved = {};
+try { saved = JSON.parse(localStorage.getItem("phase1") || "{}"); } catch {}
+const box = document.getElementById("tests");
+box.innerHTML = TESTS.map(([id, name, how]) => `<div class="test"><div><b>${name}</b><span>${how}</span></div>
+  <div class="seg" role="group" aria-label="${name} result">${["pass", "meh", "fail"].map(v => `<button data-t="${id}" data-v="${v}" aria-pressed="${saved[id] === v}">${{ pass: "Works", meh: "Partly", fail: "Broken" }[v]}</button>`).join("")}</div></div>`).join("");
+box.addEventListener("click", e => {
+  const b = e.target.closest("[data-t]"); if (!b) return;
+  saved[b.dataset.t] = b.dataset.v;
+  try { localStorage.setItem("phase1", JSON.stringify(saved)); } catch {}
+  box.querySelectorAll(`[data-t="${b.dataset.t}"]`).forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+});
+document.getElementById("copy").onclick = async () => {
+  const lines = TESTS.map(([id, name]) => `${name}: ${({ pass: "works", meh: "partly", fail: "BROKEN" })[saved[id]] || "not tested"}`);
+  try { await navigator.clipboard.writeText("Ascent Phase 1 test results\n" + lines.join("\n")); document.getElementById("out").textContent = "Copied. Paste it to Claude."; }
+  catch { document.getElementById("out").textContent = lines.join(" · "); }
+};
+</script>
+</body>
+</html>

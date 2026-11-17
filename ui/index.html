@@ -36,7 +36,9 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: def
 .icon { width: 30px; height: 30px; border-radius: 6px; display: grid; place-items: center; color: var(--muted); }
 .icon:hover { background: var(--bg); color: var(--ink); }
 .icon svg { width: 16px; height: 16px; }
-#addr { flex: 1; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 0 12px; font: 13px var(--body); user-select: text; -webkit-user-select: text; }
+.addrwrap { flex: 1; position: relative; display: flex; }
+#hint { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--muted); pointer-events: none; white-space: nowrap; }
+#addr { flex: 1; width: 100%; height: 30px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); padding: 0 12px; font: 13px var(--body); user-select: text; -webkit-user-select: text; }
 #addr:focus { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--active); }
 #star.on { color: var(--accent); }
 #dl { position: relative; }
@@ -59,7 +61,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: def
   <button class="icon" id="back" title="Back (⌘[)" aria-label="Back"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   <button class="icon" id="fwd" title="Forward (⌘])" aria-label="Forward"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   <button class="icon" id="reload" title="Reload (⌘R)" aria-label="Reload"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
-  <input id="addr" type="text" spellcheck="false" autocomplete="off" placeholder="Search Google or type a web address" aria-label="Address and search bar">
+  <div class="addrwrap"><input id="addr" type="text" spellcheck="false" autocomplete="off" placeholder="Search Google or type a web address" aria-label="Address and search bar"><span id="hint" aria-live="polite"></span></div>
   <button class="icon" id="dl" title="Downloads (⌥⌘L)" aria-label="Downloads"><svg viewBox="0 0 16 16"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   <button class="icon" id="star" title="Bookmark (⌘D)" aria-label="Bookmark this page"><svg viewBox="0 0 16 16"><path d="m8 2 1.8 3.7 4 .6-2.9 2.8.7 4L8 11.2 4.4 13.1l.7-4L2.2 6.3l4-.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
 </div>
@@ -98,10 +100,50 @@ $("back").onclick = () => invoke("go", { action: "back" });
 $("fwd").onclick = () => invoke("go", { action: "forward" });
 $("reload").onclick = () => invoke("go", { action: "reload" });
 $("star").onclick = async () => toast((await invoke("toggle_bookmark")) ? "Bookmarked" : "Bookmark removed");
-$("addr").addEventListener("focus", () => $("addr").select());
-$("addr").addEventListener("keydown", e => {
-  if (e.key === "Enter") { invoke("navigate", { input: $("addr").value }).catch(err => toast(String(err))); $("addr").blur(); }
-  if (e.key === "Escape") { $("addr").blur(); render(state); }
+// ---- address bar: inline autocomplete from history and bookmarks ----
+const addr = $("addr");
+let typed = "", sugg = [], idx = -1, seq = 0;
+const norm = v => v.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "");
+function hint() {
+  $("hint").textContent = !sugg.length || document.activeElement !== addr ? "" :
+    idx >= 0 ? `${idx + 1} of ${sugg.length} · ↑↓` : `${sugg.length} match${sugg.length > 1 ? "es" : ""} · ↓`;
+}
+function resetSugg() { sugg = []; idx = -1; hint(); }
+addr.addEventListener("focus", () => { addr.select(); typed = ""; resetSugg(); });
+addr.addEventListener("blur", () => setTimeout(hint, 0));
+addr.addEventListener("input", async e => {
+  typed = addr.value;
+  const deleting = (e.inputType || "").startsWith("delete");
+  const my = ++seq;
+  const list = typed.trim() ? await invoke("suggest", { input: typed }) : [];
+  if (my !== seq || addr.value !== typed) return; // a newer keystroke won
+  sugg = list; idx = -1;
+  const q = norm(typed), first = sugg[0];
+  if (!deleting && first && first.inline && first.display.startsWith(q) && q.length < first.display.length) {
+    addr.value = typed + first.display.slice(q.length);
+    addr.setSelectionRange(typed.length, addr.value.length);
+    idx = 0;
+  }
+  hint();
+});
+addr.addEventListener("keydown", e => {
+  if (e.key === "Enter") {
+    const pick = idx >= 0 && sugg[idx] && addr.value.toLowerCase().endsWith(sugg[idx].display.toLowerCase()) ? sugg[idx].url : addr.value;
+    invoke("navigate", { input: pick }).catch(err => toast(String(err)));
+    resetSugg(); addr.blur();
+  } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && sugg.length) {
+    e.preventDefault();
+    idx = e.key === "ArrowDown" ? (idx + 1) % sugg.length : (idx <= 0 ? sugg.length - 1 : idx - 1);
+    addr.value = sugg[idx].display;
+    addr.setSelectionRange(addr.value.length, addr.value.length);
+    hint();
+  } else if (e.key === "Escape") {
+    if (sugg.length && addr.value !== typed) { addr.value = typed; resetSugg(); }
+    else { addr.blur(); resetSugg(); render(state); }
+  } else if (e.key === "ArrowRight" && addr.selectionEnd === addr.value.length && addr.selectionStart !== addr.selectionEnd) {
+    // accept the completion and keep typing
+    typed = addr.value;
+  }
 });
 
 let tt;

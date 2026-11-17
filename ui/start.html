@@ -5,83 +5,132 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>New tab</title>
 <style>
-:root { --bg: #eef0ee; --surface: #fff; --ink: #15191d; --muted: #5a636d; --line: #d6dad6; --accent: #d52b1e; --good: #2c7a4b; --warn: #a8691a;
-  --body: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; color-scheme: light; }
-@media (prefers-color-scheme: dark) { :root { --bg: #101316; --surface: #191d21; --ink: #e7eaec; --muted: #9aa3ad; --line: #2b3136; --accent: #ff5747; --good: #5fc48d; --warn: #e2a742; color-scheme: dark; } }
+/* Home: the time, one search box, your sites. Quiet so it loads instantly and gets out of the way. */
+:root {
+  --bg: #eef0ee; --surface: #ffffff; --ink: #15191d; --muted: #5a636d; --line: #d6dad6; --accent: #d52b1e; --good: #2c7a4b;
+  --body: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --display: "SF Pro Display", -apple-system, "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #101316; --surface: #191d21; --ink: #e7eaec; --muted: #9aa3ad; --line: #2b3136; --accent: #ff5747; --good: #5fc48d; color-scheme: dark; }
+}
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
-main { max-width: 760px; margin: 0 auto; padding: 40px 16px 64px; display: grid; gap: 24px; }
-h1 { font-size: 13px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0; }
-h2 { font-size: 22px; margin: 4px 0 0; text-wrap: balance; }
-p { margin: 0; color: var(--muted); }
-.card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 4px 16px; }
-.test { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
-.test:last-child { border-bottom: 0; }
-.test b { display: block; }
-.test span { font-size: 13px; color: var(--muted); }
-.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
-.seg button { border: 0; background: transparent; color: var(--ink); padding: 6px 10px; font: 13px var(--body); cursor: pointer; }
-.seg button[aria-pressed="true"][data-v="pass"] { background: var(--good); color: #fff; }
-.seg button[aria-pressed="true"][data-v="fail"] { background: var(--accent); color: #fff; }
-.seg button[aria-pressed="true"][data-v="meh"] { background: var(--warn); color: #fff; }
-a { color: var(--ink); }
-.links { display: flex; flex-wrap: wrap; gap: 8px; }
-.links a { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; text-decoration: none; background: var(--surface); font-size: 14px; }
-button.copy { border: 1px solid var(--ink); background: var(--ink); color: var(--bg); padding: 8px 14px; border-radius: 6px; font: 600 14px var(--body); cursor: pointer; }
-#out { font-size: 13px; color: var(--good); }
-kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; }
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+main { max-width: 760px; margin: 0 auto; padding: 9vh 16px 48px; display: grid; gap: 36px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.clock { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.time { font: 300 76px/0.9 var(--display); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.date { font-size: 15px; color: var(--muted); text-align: right; }
+.date b { display: block; color: var(--ink); font-weight: 600; font-size: 17px; }
+
+form.search { position: relative; }
+form.search input { width: 100%; height: 52px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--ink);
+  padding: 0 18px 0 46px; font: 17px var(--body); box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+form.search input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+form.search svg { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--muted); }
+
+h2 { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.tile { display: flex; align-items: center; gap: 10px; padding: 10px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  color: var(--ink); text-decoration: none; min-width: 0; }
+.tile:hover { border-color: var(--ink); }
+.mono { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font: 600 14px var(--display); color: #fff; text-transform: uppercase; }
+.tile span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.empty { color: var(--muted); font-size: 14px; padding: 12px 0; }
+
+.study { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 18px; border-radius: 12px; background: var(--surface);
+  border: 1px solid var(--line); border-left: 3px solid var(--accent); text-decoration: none; color: var(--ink); }
+.study b { display: block; font-size: 16px; }
+.study span { color: var(--muted); font-size: 14px; }
+.study .go { font-weight: 600; color: var(--accent); white-space: nowrap; }
+
+footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
+footer a { color: var(--muted); }
+.shield { display: inline-flex; align-items: center; gap: 6px; }
+.shield i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); display: inline-block; }
+.shield.on i { background: var(--good); }
+@media (max-width: 520px) { .time { font-size: 56px; } .date { text-align: left; } }
 </style>
 </head>
 <body>
 <main>
-  <div>
-    <h1>Ascent · Phase 1</h1>
-    <h2>Test the basics before anything gets built on top</h2>
-    <p style="margin-top:8px">Try each one in a new tab (<kbd>⌘T</kbd>), then mark it here. If several fail on Mac, we switch to Electron early.</p>
+  <div class="clock">
+    <div class="time" id="time">--:--</div>
+    <div class="date" id="date"></div>
   </div>
-  <div class="links">
-    <a href="https://accounts.google.com">Google sign-in</a>
-    <a href="https://classroom.google.com">Google Classroom</a>
-    <a href="https://www.youtube.com">YouTube</a>
-    <a href="https://claude.ai">Claude</a>
-    <a href="https://claude.ai/artifact/Ffsp3RZ9r1DvFbt8nZoTd5">Ascent v0</a>
-  </div>
-  <div class="card" id="tests"></div>
-  <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
-    <button class="copy" id="copy">Copy results for Claude</button><span id="out" role="status"></span>
-  </div>
+
+  <form class="search" id="search">
+    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="m13 13 5 5" stroke="currentColor" stroke-width="1.8"/></svg>
+    <input id="q" type="text" autocomplete="off" spellcheck="false" placeholder="Search Google or type a web address" aria-label="Search or web address">
+  </form>
+
+  <a class="study" href="https://claude.ai/artifact/Ffsp3RZ9r1DvFbt8nZoTd5">
+    <div><b>Study lobby</b><span>Today's tasks, ranks and review cards</span></div>
+    <span class="go">Open →</span>
+  </a>
+
+  <section>
+    <h2>Most visited</h2>
+    <div class="tiles" id="top"></div>
+  </section>
+
+  <section id="bmSection" hidden>
+    <h2>Bookmarks</h2>
+    <div class="tiles" id="bm"></div>
+  </section>
+
+  <footer>
+    <span class="shield" id="shield"><i></i><span>Checking protection…</span></span>
+    <a href="tests.html">Phase 1 tests</a>
+  </footer>
 </main>
 <script>
-const TESTS = [
-  ["google", "Google sign-in", "Sign in at accounts.google.com. Does Google allow it?"],
-  ["classroom", "Google Classroom", "Open a class and a posted file."],
-  ["managebac", "ManageBac", "Type your school's ManageBac address, sign in, open a task."],
-  ["upload", "File upload", "Attach a file somewhere (ManageBac draft, Google Drive). Does the file picker open?"],
-  ["pdf", "PDFs", "Open a PDF link, e.g. a document from Classroom. Does it display?"],
-  ["download", "Downloads", "Download a file. Does it land in Downloads? A message should appear top-right."],
-  ["video", "YouTube video", "Play a video and try full screen."],
-  ["newtablinks", "Links that open new tabs", "Click a link meant to open in a new tab. Does anything happen?"],
-  ["claude", "Claude sign-in", "Sign in at claude.ai with email, then open Ascent v0."],
-  ["shortcuts", "Shortcuts", "⌘T ⌘W ⌘L ⌘R ⌘[ ⌘] ⌘D ⌘Y ⌘⇧] ⌘1–9 while a website has focus."],
-  ["copypaste", "Copy and paste", "⌘C / ⌘V in a website text box."],
-  ["print", "Printing", "⌘P on a page."]
-];
-let saved = {};
-try { saved = JSON.parse(localStorage.getItem("phase1") || "{}"); } catch {}
-const box = document.getElementById("tests");
-box.innerHTML = TESTS.map(([id, name, how]) => `<div class="test"><div><b>${name}</b><span>${how}</span></div>
-  <div class="seg" role="group" aria-label="${name} result">${["pass", "meh", "fail"].map(v => `<button data-t="${id}" data-v="${v}" aria-pressed="${saved[id] === v}">${{ pass: "Works", meh: "Partly", fail: "Broken" }[v]}</button>`).join("")}</div></div>`).join("");
-box.addEventListener("click", e => {
-  const b = e.target.closest("[data-t]"); if (!b) return;
-  saved[b.dataset.t] = b.dataset.v;
-  try { localStorage.setItem("phase1", JSON.stringify(saved)); } catch {}
-  box.querySelectorAll(`[data-t="${b.dataset.t}"]`).forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-});
-document.getElementById("copy").onclick = async () => {
-  const lines = TESTS.map(([id, name]) => `${name}: ${({ pass: "works", meh: "partly", fail: "BROKEN" })[saved[id]] || "not tested"}`);
-  try { await navigator.clipboard.writeText("Ascent Phase 1 test results\n" + lines.join("\n")); document.getElementById("out").textContent = "Copied. Paste it to Claude."; }
-  catch { document.getElementById("out").textContent = lines.join(" · "); }
-};
+const { invoke } = window.__TAURI__.core;
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// clock
+function tick() {
+  const d = new Date();
+  document.getElementById("time").textContent = d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  const h = d.getHours(), greet = h < 5 ? "Late night" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  document.getElementById("date").innerHTML = `<b>${greet}</b>${d.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}`;
+}
+tick(); setInterval(tick, 10000);
+
+// search box: same rules as the address bar
+const q = document.getElementById("q");
+document.getElementById("search").addEventListener("submit", e => { e.preventDefault(); if (q.value.trim()) invoke("navigate", { input: q.value }); });
+q.focus();
+
+// a stable colour per site for its letter tile
+const HUES = [4, 28, 150, 200, 222, 262, 320, 175];
+function tile(url, name) {
+  let h = 0; for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
+  const letter = (name.replace(/^(www|m|app|my)\./, "")[0] || "?");
+  return `<a class="tile" href="${esc(url)}" title="${esc(url)}"><span class="mono" style="background:hsl(${HUES[h % HUES.length]} 45% 42%)">${esc(letter)}</span><span>${esc(name)}</span></a>`;
+}
+const host = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return u; } };
+function ago(ms) {
+  const m = Math.round((Date.now() - ms) / 60000);
+  return m < 1 ? "just now" : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`;
+}
+
+async function load() {
+  const d = await invoke("home_data");
+  document.getElementById("top").innerHTML = d.top.length ? d.top.map(t => tile(t.url, t.display)).join("")
+    : `<div class="empty">Sites you visit often will show up here.</div>`;
+  document.getElementById("bmSection").hidden = !d.bookmarks.length;
+  document.getElementById("bm").innerHTML = d.bookmarks.map(b => tile(b.url, b.title || host(b.url))).join("");
+  const p = d.protection, sh = document.getElementById("shield");
+  sh.classList.toggle("on", p.domains > 0);
+  sh.lastElementChild.textContent = p.domains > 0
+    ? `Phishing & malware protection on · ${p.domains.toLocaleString()} sites blocked · lists ${p.status === "cached" ? "from" : "updated"} ${ago(p.updated)}`
+    : p.status === "loading" ? "Loading phishing & malware protection…" : `Protection off: ${p.status}`;
+}
+load();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 </script>
 </body>
 </html>

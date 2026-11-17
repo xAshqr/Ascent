@@ -2,15 +2,20 @@
 
 A personal study browser. Phase 1: the browser shell (tabs, address bar, bookmarks, history, Safari-style shortcuts) plus a start page that tests the things school needs.
 
-## Run it (Mac)
+## Install as a Mac app
 
 ```
 cd ~/Projects/ascent
+git pull
 npm install
-npm run dev
+npm run install-app
 ```
 
-The first run compiles everything and takes a few minutes. Later runs are fast.
+Builds Ascent.app and copies it to Applications. Run this again after each update.
+
+## Develop
+
+`npm run dev` runs it from Terminal with live reload and log output.
 
 ## Shortcuts
 
@@ -30,7 +35,11 @@ The first run compiles everything and takes a few minutes. Later runs are fast.
 
 ## Where data lives
 
-Bookmarks and history: `~/Library/Application Support/com.adibnaufal.ascent/store.json`
+`~/Library/Application Support/com.adibnaufal.ascent/`: `store.json` (bookmarks, history, downloads, open tabs) and the phishing/malware lists.
+
+## Protection
+
+Every site is checked against public phishing and malware domain lists ([malware-filter](https://gitlab.com/malware-filter) by curben, CC BY-SA 4.0), refreshed twice a day. Matching happens on your Mac; nothing you browse is sent anywhere.
 
 ## Tests
 

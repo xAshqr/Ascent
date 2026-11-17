@@ -4,12 +4,16 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod protection;
+mod suggest;
+
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{HashMap, HashSet},
     fs,
     path::PathBuf,
-    sync::Mutex,
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{Mutex, RwLock},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder},
@@ -26,6 +30,13 @@ const SEARCH: &str = "https://www.google.com/search";
 const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const START_PAGE: &str = "start.html";
 const MAX_HISTORY: usize = 3000;
+/// Where Ascent's own pages are served from.
+#[cfg(windows)]
+const LOCAL_ORIGIN: &str = "http://tauri.localhost";
+#[cfg(not(windows))]
+const LOCAL_ORIGIN: &str = "tauri://localhost";
+/// Refresh the phishing/malware lists after this long.
+const LIST_MAX_AGE: Duration = Duration::from_secs(12 * 3600);
 
 // ---------- state ----------
 
@@ -67,12 +78,28 @@ struct Store {
     history: Vec<Entry>,
     #[serde(default)]
     downloads: Vec<Download>,
+    /// Open tabs, restored on the next launch
+    #[serde(default)]
+    session: Vec<String>,
+    #[serde(default)]
+    session_active: usize,
+}
+
+#[derive(Clone, Serialize, Default)]
+struct Protection {
+    domains: usize,
+    updated: u64,
+    status: String,
 }
 
 struct AppState {
     browser: Mutex<Browser>,
     store: Mutex<Store>,
     store_path: PathBuf,
+    blocklist: RwLock<HashMap<String, &'static str>>,
+    protection: Mutex<Protection>,
+    /// Sites the user chose to open anyway this session
+    allowed: Mutex<HashSet<String>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -103,6 +130,8 @@ fn short_title(url: &str) -> String {
             .to_string(),
         Ok(u) if u.path().ends_with("library.html") => "Library".into(),
         Ok(u) if u.path().ends_with("downloads.html") => "Downloads".into(),
+        Ok(u) if u.path().ends_with("blocked.html") => "Blocked".into(),
+        Ok(u) if u.path().ends_with("tests.html") => "Phase 1 tests".into(),
         _ => "New tab".into(),
     }
 }
@@ -193,6 +222,169 @@ fn snapshot(app: &AppHandle) -> Snapshot {
 fn emit_state(app: &AppHandle) {
     let snap = snapshot(app);
     let _ = app.emit_to("ui", "state", snap);
+    persist_session(app);
+}
+
+/// Remembers open tabs so they come back after quitting.
+fn persist_session(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    let (urls, active) = {
+        let b = st.browser.lock().unwrap();
+        let urls: Vec<String> = b
+            .tabs
+            .iter()
+            .map(|t| t.url.clone())
+            .filter(|u| !u.is_empty())
+            .collect();
+        let active = b
+            .tabs
+            .iter()
+            .position(|t| Some(t.id) == b.active)
+            .unwrap_or(0);
+        (urls, active)
+    };
+    let changed = {
+        let mut s = st.store.lock().unwrap();
+        if s.session != urls || s.session_active != active {
+            s.session = urls;
+            s.session_active = active;
+            true
+        } else {
+            false
+        }
+    };
+    if changed {
+        save_store(&st);
+    }
+}
+
+/// Turns a saved tab address back into something a tab can open.
+fn restore_target(u: &str) -> WebviewUrl {
+    if let Ok(p) = Url::parse(u) {
+        if (p.scheme() == "http" || p.scheme() == "https")
+            && p.host_str() != Some("tauri.localhost")
+        {
+            return WebviewUrl::External(p);
+        }
+        if let Some(name) = p
+            .path_segments()
+            .and_then(|mut s| s.next_back())
+            .filter(|n| n.ends_with(".html") && *n != "blocked.html")
+        {
+            return WebviewUrl::App(name.into());
+        }
+    } else if u.ends_with(".html") && !u.contains('/') {
+        return WebviewUrl::App(u.into());
+    }
+    WebviewUrl::App(START_PAGE.into())
+}
+
+// ---------- phishing and malware protection ----------
+
+fn blocked_page(url: &Url, kind: &str) -> Option<Url> {
+    Url::parse_with_params(
+        &format!("{LOCAL_ORIGIN}/blocked.html"),
+        &[("url", url.as_str()), ("kind", kind)],
+    )
+    .ok()
+}
+
+fn apply_lists(app: &AppHandle, lists: &[(&'static str, String)], updated: u64, status: &str) {
+    let map = protection::build(lists);
+    let st = app.state::<AppState>();
+    let n = map.len();
+    *st.blocklist.write().unwrap() = map;
+    *st.protection.lock().unwrap() = Protection {
+        domains: n,
+        updated,
+        status: status.into(),
+    };
+    println!("[protection] {n} domains loaded ({status})");
+}
+
+fn fetch_text(url: &str) -> Result<String, String> {
+    ureq::get(url)
+        .timeout(Duration::from_secs(30))
+        .call()
+        .map_err(|e| e.to_string())?
+        .into_string()
+        .map_err(|e| e.to_string())
+}
+
+/// Loads cached lists right away, then refreshes them from the internet twice a day.
+fn protection_loop(app: AppHandle) {
+    let Ok(dir) = app.path().app_data_dir() else {
+        return;
+    };
+    let _ = fs::create_dir_all(&dir);
+    let cache = |kind: &str| dir.join(format!("blocklist-{kind}.txt"));
+
+    let mut cached = Vec::new();
+    let mut oldest: Option<SystemTime> = None;
+    for (kind, _) in protection::SOURCES {
+        if let Ok(text) = fs::read_to_string(cache(*kind)) {
+            if let Ok(m) = fs::metadata(cache(*kind)).and_then(|m| m.modified()) {
+                oldest = Some(oldest.map_or(m, |o| o.min(m)));
+            }
+            cached.push((*kind, text));
+        }
+    }
+    if !cached.is_empty() {
+        let ts = oldest
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        apply_lists(&app, &cached, ts, "cached");
+    }
+
+    loop {
+        let stale = oldest.map_or(true, |t| t.elapsed().map_or(true, |e| e > LIST_MAX_AGE))
+            || cached.len() < protection::SOURCES.len();
+        if stale {
+            let mut fresh = Vec::new();
+            for (kind, mirrors) in protection::SOURCES {
+                let text = mirrors.iter().find_map(|m| match fetch_text(m) {
+                    Ok(t) if t.lines().count() > 10 => Some(t),
+                    Ok(_) => None,
+                    Err(e) => {
+                        println!("[protection] {m}: {e}");
+                        None
+                    }
+                });
+                match text {
+                    Some(t) => {
+                        let _ = fs::write(cache(*kind), &t);
+                        fresh.push((*kind, t));
+                    }
+                    None => {
+                        // keep the cached copy of this list if the download failed
+                        if let Some(c) = cached.iter().find(|(k, _)| k == kind) {
+                            fresh.push(c.clone());
+                        }
+                    }
+                }
+            }
+            if !fresh.is_empty() {
+                let complete = fresh.len() == protection::SOURCES.len();
+                apply_lists(
+                    &app,
+                    &fresh,
+                    now_ms(),
+                    if complete {
+                        "up to date"
+                    } else {
+                        "partly updated"
+                    },
+                );
+                cached = fresh;
+                oldest = Some(SystemTime::now());
+            } else {
+                app.state::<AppState>().protection.lock().unwrap().status =
+                    "couldn't download lists".into();
+            }
+        }
+        std::thread::sleep(Duration::from_secs(3600));
+    }
 }
 
 // ---------- layout ----------
@@ -231,6 +423,11 @@ fn layout(app: &AppHandle) {
 // ---------- tabs ----------
 
 fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
+    let initial_url = match &target {
+        WebviewUrl::External(u) => u.to_string(),
+        WebviewUrl::App(p) => p.to_string_lossy().to_string(),
+        _ => String::new(),
+    };
     let st = app.state::<AppState>();
     let id = {
         let mut b = st.browser.lock().unwrap();
@@ -238,8 +435,8 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
         let id = b.next_id;
         b.tabs.push(Tab {
             id,
-            url: String::new(),
-            title: "New tab".into(),
+            title: short_title(&initial_url),
+            url: initial_url,
             loading: true,
         });
         b.active = Some(id);
@@ -248,7 +445,35 @@ fn open_tab(app: &AppHandle, target: WebviewUrl) -> Result<u32, String> {
     let window = app.get_window("main").ok_or("main window missing")?;
 
     let new_window_app = app.clone();
+    let nav_app = app.clone();
     let builder = WebviewBuilder::new(label(id), target)
+        // Phishing and malware check before every page loads
+        .on_navigation(move |url| {
+            if url.scheme() != "http" && url.scheme() != "https" {
+                return true;
+            }
+            let Some(host) = url.host_str() else {
+                return true;
+            };
+            let st = nav_app.state::<AppState>();
+            if st.allowed.lock().unwrap().contains(host) {
+                return true;
+            }
+            let hit = protection::lookup(&st.blocklist.read().unwrap(), host);
+            match hit.and_then(|kind| blocked_page(url, kind)) {
+                Some(page) => {
+                    println!("[protection] blocked {host}");
+                    let h = nav_app.clone();
+                    let _ = nav_app.run_on_main_thread(move || {
+                        if let Some(wv) = h.get_webview(&label(id)) {
+                            let _ = wv.navigate(page);
+                        }
+                    });
+                    false
+                }
+                None => true,
+            }
+        })
         // Links and buttons that open a new tab or window (target=_blank, "open in new tab")
         .on_new_window(move |url, _features| {
             // Sign-in popups ("Continue with Google") talk back to the page that opened them,
@@ -637,6 +862,45 @@ fn clear_downloads(app: AppHandle) {
 }
 
 #[tauri::command]
+fn suggest(app: AppHandle, input: String) -> Vec<serde_json::Value> {
+    let st = app.state::<AppState>();
+    let s = st.store.lock().unwrap();
+    let hist: Vec<(&str, u64)> = s.history.iter().map(|e| (e.url.as_str(), e.at)).collect();
+    let bms: Vec<&str> = s.bookmarks.iter().map(|e| e.url.as_str()).collect();
+    suggest::suggest(&hist, &bms, &input, now_ms(), 8)
+        .into_iter()
+        .map(|x| serde_json::json!({ "url": x.url, "display": x.display, "inline": x.inline }))
+        .collect()
+}
+
+#[tauri::command]
+fn home_data(app: AppHandle) -> serde_json::Value {
+    let st = app.state::<AppState>();
+    let protection = st.protection.lock().unwrap().clone();
+    let s = st.store.lock().unwrap();
+    let hist: Vec<(&str, u64)> = s.history.iter().map(|e| (e.url.as_str(), e.at)).collect();
+    let bms: Vec<&str> = s.bookmarks.iter().map(|e| e.url.as_str()).collect();
+    let top: Vec<serde_json::Value> = suggest::top_sites(&hist, &bms, now_ms(), 8)
+        .into_iter()
+        .map(|x| serde_json::json!({ "url": x.url, "display": x.display }))
+        .collect();
+    let bookmarks: Vec<&Entry> = s.bookmarks.iter().rev().take(12).collect();
+    serde_json::json!({ "top": top, "bookmarks": bookmarks, "protection": protection })
+}
+
+/// "Open anyway" on the blocked page: allow this site until Ascent quits.
+#[tauri::command]
+fn allow_site(app: AppHandle, url: String) -> Result<(), String> {
+    let u = Url::parse(&url).map_err(|e| e.to_string())?;
+    let host = u.host_str().ok_or("No site in that address")?.to_string();
+    app.state::<AppState>().allowed.lock().unwrap().insert(host);
+    if let Some(wv) = active_webview(&app) {
+        wv.navigate(u).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
 fn show_downloads(app: AppHandle) {
     open_downloads_tab(&app);
 }
@@ -819,11 +1083,21 @@ fn main() {
                 .ok()
                 .and_then(|s| serde_json::from_str(&s).ok())
                 .unwrap_or_default();
+            let saved_tabs = store.session.clone();
+            let saved_active = store.session_active;
             handle.manage(AppState {
                 browser: Mutex::new(Browser::default()),
                 store: Mutex::new(store),
                 store_path,
+                blocklist: RwLock::new(HashMap::new()),
+                protection: Mutex::new(Protection {
+                    status: "loading".into(),
+                    ..Default::default()
+                }),
+                allowed: Mutex::new(HashSet::new()),
             });
+            let protection_handle = handle.clone();
+            std::thread::spawn(move || protection_loop(protection_handle));
 
             build_menu(&handle)?;
 
@@ -842,7 +1116,18 @@ fn main() {
                 LogicalSize::new(size.width, CHROME_H),
             )?;
 
-            open_tab(&handle, WebviewUrl::App(START_PAGE.into()))?;
+            // Bring back the tabs from last time, or open the home page
+            if saved_tabs.is_empty() {
+                open_tab(&handle, WebviewUrl::App(START_PAGE.into()))?;
+            } else {
+                let mut ids = Vec::new();
+                for u in &saved_tabs {
+                    ids.push(open_tab(&handle, restore_target(u))?);
+                }
+                if let Some(id) = ids.get(saved_active) {
+                    activate(&handle, *id);
+                }
+            }
 
             let resize_handle = handle.clone();
             window.on_window_event(move |event| {
@@ -866,7 +1151,10 @@ fn main() {
             get_downloads,
             open_download,
             clear_downloads,
-            show_downloads
+            show_downloads,
+            suggest,
+            home_data,
+            allow_site
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");
@@ -896,5 +1184,22 @@ mod tests {
             "youtube.com"
         );
         assert_eq!(short_title("tauri://localhost/start.html"), "New tab");
+    }
+
+    #[test]
+    fn saved_tabs_restore_to_the_right_place() {
+        assert!(matches!(
+            restore_target("https://drive.google.com/x"),
+            WebviewUrl::External(_)
+        ));
+        assert!(
+            matches!(restore_target("tauri://localhost/downloads.html"), WebviewUrl::App(p) if p.to_string_lossy() == "downloads.html")
+        );
+        assert!(
+            matches!(restore_target("start.html"), WebviewUrl::App(p) if p.to_string_lossy() == "start.html")
+        );
+        assert!(
+            matches!(restore_target("tauri://localhost/blocked.html?url=x"), WebviewUrl::App(p) if p.to_string_lossy() == START_PAGE)
+        );
     }
 }
