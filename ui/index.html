@@ -61,22 +61,9 @@ body.vertical #bar { top: 0; }
 .ws button[aria-pressed="true"] { background: var(--accent); color: #fff; }
 #side .ws { display: flex; }
 .ws button .sub { font-weight: 500; opacity: .85; }
+.ws button .chev { font-size: 9px; opacity: .7; margin-left: 4px; }
+.ws input { width: 120px; height: 24px; margin: 0 3px; border-radius: 5px; border: 1px solid var(--accent); background: var(--active); color: var(--ink); padding: 0 6px; font: 600 12px var(--body); user-select: text; -webkit-user-select: text; }
 
-/* ---- spaces flyout: hover Study or Life ---- */
-#spaces { position: fixed; z-index: 6; display: none; align-items: center; gap: 4px; padding: 3px; border-radius: 9px; background: var(--active);
-  border: 1px solid var(--line); box-shadow: 0 4px 16px rgba(0,0,0,.12); flex-wrap: wrap; }
-#spaces.show { display: flex; }
-#spaces .chip { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--tab); white-space: nowrap; }
-#spaces .chip:hover { color: var(--ink); }
-#spaces .chip.on { background: var(--accent); color: #fff; }
-#spaces .chip .n { font-weight: 500; opacity: .7; font-variant-numeric: tabular-nums; }
-#spaces .chip .del { display: none; width: 16px; height: 16px; border-radius: 50%; font-size: 9px; line-height: 16px; background: var(--ink); color: var(--bg); }
-#spaces .chip:hover .del { display: inline-block; }
-#spaces .chip .del.armed { background: var(--accent); color: #fff; display: inline-block; }
-#spaces .new { height: 26px; padding: 0 10px; border-radius: 6px; font-size: 12px; color: var(--muted); border: 1px dashed var(--line); }
-#spaces .new:hover { color: var(--ink); border-color: var(--ink); }
-#spaces input { height: 26px; width: 130px; border-radius: 6px; border: 1px solid var(--accent); background: var(--bg); color: var(--ink); padding: 0 8px; font: 12px var(--body); user-select: text; -webkit-user-select: text; }
-body.vertical #spaces { flex-direction: column; align-items: stretch; }
 #side .ws button { flex: 1; }
 
 /* ---- toolbar ---- */
@@ -165,7 +152,6 @@ body.vertical #spaces { flex-direction: column; align-items: stretch; }
 <div id="zones"><div class="z" data-z="left">Split: left</div><div class="z" data-z="right">Split: right</div></div>
 <div id="railzone">Add to sidebar</div>
 <div id="ghost"></div>
-<div id="spaces" role="menu" aria-label="Spaces"></div>
 
 <div class="divider split" id="splitDiv"></div>
 <div class="divider" id="panelDiv"></div>
@@ -208,9 +194,8 @@ function render(s) {
   document.querySelectorAll("[data-ws]").forEach(b => {
     const on = b.dataset.ws === curParent;
     b.setAttribute("aria-pressed", String(on));
-    b.innerHTML = (b.dataset.ws === "study" ? "Study" : "Life") + (on && curSpace ? ` <span class="sub">· ${esc(curSpace.name)}</span>` : "");
+    b.innerHTML = (b.dataset.ws === "study" ? "Study" : "Life") + (on && curSpace ? ` <span class="sub">· ${esc(curSpace.name)}</span>` : "") + '<span class="chev">▾</span>';
   });
-  if (spacesFor) drawSpaces();
 
   // toolbar
   const active = s.tabs.find(t => t.id === s.active);
@@ -264,54 +249,39 @@ $("panel").onclick = () => invoke("ui_action", { action: "panel" });
 $("vert").onclick = () => invoke("ui_action", { action: "vertical" });
 $("star").onclick = async () => toast((await invoke("toggle_bookmark")) ? "Bookmarked" : "Bookmark removed");
 
-// ---- spaces: hover Study or Life to see and make spaces inside it ----
-let spacesFor = null, spacesAnchor = null, hideTimer = null, creating = false;
-function drawSpaces() {
-  const parent = spacesFor, s = state, list = (s.prefs.spaces || []).filter(sp => sp.parent === parent);
-  const count = id => s.tabs.filter(t => t.workspace === id).length;
-  const chip = (id, name, removable) => `<button class="chip ${s.workspace === id ? "on" : ""}" data-space="${esc(id)}">${esc(name)}<span class="n">${count(id) || ""}</span>${removable ? `<span class="del" data-delspace="${esc(id)}" title="Delete space (its tabs move to ${parent === "study" ? "Study" : "Life"})">✕</span>` : ""}</button>`;
-  $("spaces").innerHTML = chip(parent, "Main", false) + list.map(sp => chip(sp.id, sp.name, true)).join("") +
-    (creating ? `<input id="spaceName" placeholder="Name, e.g. Physics" maxlength="24" aria-label="New space name">` : `<button class="new" data-newspace>+ New space</button>`);
-  if (creating) { const i = $("spaceName"); i.focus(); }
-  const r = spacesAnchor.getBoundingClientRect(), box = $("spaces");
-  box.classList.add("show");
-  if (document.body.classList.contains("vertical")) Object.assign(box.style, { left: r.left + "px", top: r.bottom + 6 + "px", width: (r.width) + "px" });
-  else Object.assign(box.style, { left: r.right + 6 + "px", top: (r.top - 3) + "px", width: "" });
+// ---- spaces: rest the pointer on Study or Life for a drop-down of its spaces ----
+let dwell = null;
+function showSpaceMenu(btn) {
+  const r = btn.getBoundingClientRect();
+  invoke("space_menu", { parent: btn.dataset.ws, x: r.left, y: r.bottom + 4 });
 }
-function openSpaces(btn) {
-  clearTimeout(hideTimer);
-  if (spacesFor !== btn.dataset.ws) creating = false;
-  spacesFor = btn.dataset.ws; spacesAnchor = btn.parentElement;
-  drawSpaces();
-}
-function scheduleHide() {
-  clearTimeout(hideTimer);
-  hideTimer = setTimeout(() => { if (creating) return; spacesFor = null; $("spaces").classList.remove("show"); }, 350);
-}
-document.querySelectorAll(".ws [data-ws]").forEach(b => { b.addEventListener("mouseenter", () => openSpaces(b)); b.addEventListener("mouseleave", scheduleHide); });
-$("spaces").addEventListener("mouseenter", () => clearTimeout(hideTimer));
-$("spaces").addEventListener("mouseleave", scheduleHide);
-$("spaces").addEventListener("click", e => {
-  e.stopPropagation();
-  const del = e.target.closest("[data-delspace]");
-  if (del) {
-    if (del.classList.contains("armed")) invoke("space", { action: "delete", id: del.dataset.delspace });
-    else { del.classList.add("armed"); del.title = "Click again to delete"; setTimeout(() => del.classList.remove("armed"), 2500); }
-    return;
-  }
-  if (e.target.closest("[data-newspace]")) { creating = true; drawSpaces(); return; }
-  const c = e.target.closest("[data-space]");
-  if (c) invoke("space", { action: "switch", id: c.dataset.space });
+document.querySelectorAll(".ws [data-ws]").forEach(b => {
+  b.addEventListener("mouseenter", () => { clearTimeout(dwell); dwell = setTimeout(() => showSpaceMenu(b), 350); });
+  b.addEventListener("mouseleave", () => clearTimeout(dwell));
+  b.addEventListener("mousedown", () => clearTimeout(dwell));
+  // double-click the button to rename the space you're in
+  b.addEventListener("dblclick", () => {
+    const sp = (state.prefs.spaces || []).find(x => x.id === state.workspace && x.parent === b.dataset.ws);
+    if (sp) startRename(sp.id);
+  });
 });
-$("spaces").addEventListener("keydown", e => {
-  if (e.target.id !== "spaceName") return;
-  if (e.key === "Enter" && e.target.value.trim()) {
-    const name = e.target.value.trim(); creating = false;
-    invoke("space", { action: "create", id: spacesFor, name }).catch(err => toast(String(err)));
-  }
-  if (e.key === "Escape") { creating = false; drawSpaces(); }
-});
-$("spaces").addEventListener("focusout", e => { if (e.target.id === "spaceName") setTimeout(() => { if (creating && document.activeElement?.id !== "spaceName") { creating = false; scheduleHide(); drawSpaces(); } }, 150); });
+function startRename(id) {
+  const sp = (state.prefs.spaces || []).find(x => x.id === id); if (!sp) return;
+  const group = document.querySelector(document.body.classList.contains("vertical") ? "#side .ws" : "#strip .ws");
+  const btn = group.querySelector(`[data-ws="${sp.parent}"]`);
+  const input = document.createElement("input");
+  input.value = sp.name; input.maxLength = 24; input.setAttribute("aria-label", "Space name");
+  btn.replaceWith(input); input.focus(); input.select();
+  let done = false;
+  const finish = save => {
+    if (done) return; done = true;
+    if (save && input.value.trim() && input.value.trim() !== sp.name) invoke("space", { action: "rename", id, name: input.value }).catch(err => toast(String(err)));
+    input.replaceWith(btn); render(state);
+  };
+  input.addEventListener("keydown", e => { if (e.key === "Enter") finish(true); if (e.key === "Escape") finish(false); });
+  input.addEventListener("blur", () => finish(true));
+}
+listen("rename-space", e => startRename(e.payload));
 
 // ---- sidebar rail: one click opens in the side panel, two clicks open a tab ----
 let pinTimer = null;

@@ -1072,16 +1072,29 @@ fn open_space(app: &AppHandle, ws: &str) {
     let _ = app.emit_to("ui", "toast", space_label(app, ws));
 }
 
-/// Make a new space inside Study or Life and switch to it.
-fn create_space(app: &AppHandle, parent: &str, name: &str) -> Result<(), String> {
+/// Make a new space inside Study or Life and switch to it. Without a name it's called
+/// "Space 1", "Space 2"... and can be renamed afterwards.
+fn create_space(app: &AppHandle, parent: &str, name: Option<&str>) -> Result<(), String> {
     if !WORKSPACES.contains(&parent) {
         return Err("Spaces go inside Study or Life".into());
     }
-    let name = name.trim();
-    let base = slug(name);
-    if base.is_empty() {
-        return Err("Give the space a name".into());
-    }
+    let existing: Vec<String> = prefs(app)
+        .spaces
+        .iter()
+        .filter(|sp| sp.parent == parent)
+        .map(|sp| sp.name.to_lowercase())
+        .collect();
+    let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
+        Some(n) => n.chars().take(24).collect::<String>(),
+        None => (1..)
+            .map(|i| format!("Space {i}"))
+            .find(|n| !existing.contains(&n.to_lowercase()))
+            .unwrap_or_else(|| "Space".into()),
+    };
+    let base = match slug(&name) {
+        b if b.is_empty() => "space".to_string(),
+        b => b,
+    };
     let mut id = format!("{parent}:{base}");
     let mut n = 2;
     while space_exists(app, &id) {
@@ -1091,10 +1104,92 @@ fn create_space(app: &AppHandle, parent: &str, name: &str) -> Result<(), String>
     let sp = Space {
         id: id.clone(),
         parent: parent.to_string(),
-        name: name.chars().take(24).collect(),
+        name,
     };
     update_prefs(app, |p| p.spaces.push(sp));
     open_space(app, &id);
+    Ok(())
+}
+
+fn rename_space(app: &AppHandle, id: &str, name: &str) -> Result<(), String> {
+    let name: String = name.trim().chars().take(24).collect();
+    if name.is_empty() {
+        return Err("Give the space a name".into());
+    }
+    let mut found = false;
+    update_prefs(app, |p| {
+        if let Some(sp) = p.spaces.iter_mut().find(|sp| sp.id == id) {
+            sp.name = name;
+            found = true;
+        }
+    });
+    if !found {
+        return Err("Main can't be renamed".into());
+    }
+    emit_state(app);
+    Ok(())
+}
+
+/// The drop-down list of spaces under the Study or Life button (a native menu, so it can
+/// appear over websites).
+fn popup_spaces(app: &AppHandle, parent: &str, x: f64, y: f64) -> tauri::Result<()> {
+    if !WORKSPACES.contains(&parent) {
+        return Ok(());
+    }
+    let p = prefs(app);
+    let cur = app
+        .state::<AppState>()
+        .browser
+        .lock()
+        .unwrap()
+        .workspace
+        .clone();
+    let mark = |id: &str, name: &str| {
+        if cur == id {
+            format!("✓  {name}")
+        } else {
+            format!("     {name}")
+        }
+    };
+    let mut mb = MenuBuilder::new(app)
+        .item(&MenuItemBuilder::with_id(format!("spc|{parent}"), mark(parent, "Main")).build(app)?);
+    for sp in p.spaces.iter().filter(|sp| sp.parent == parent) {
+        mb = mb.item(
+            &MenuItemBuilder::with_id(
+                format!("spc|{}", sp.id),
+                mark(sp.id.as_str(), sp.name.as_str()),
+            )
+            .build(app)?,
+        );
+    }
+    mb = mb
+        .separator()
+        .item(&MenuItemBuilder::with_id(format!("spcnew|{parent}"), "New Space").build(app)?);
+    if let Some(sp) = p
+        .spaces
+        .iter()
+        .find(|sp| sp.id == cur && sp.parent == parent)
+    {
+        mb = mb
+            .item(
+                &MenuItemBuilder::with_id(
+                    format!("spcren|{}", sp.id),
+                    format!("Rename “{}”…", sp.name),
+                )
+                .build(app)?,
+            )
+            .item(
+                &MenuItemBuilder::with_id(
+                    format!("spcdel|{}", sp.id),
+                    format!("Delete “{}”", sp.name),
+                )
+                .build(app)?,
+            );
+    }
+    let menu = mb.build()?;
+    if let Some(w) = app.get_window("main") {
+        w.popup_menu_at(&menu, LogicalPosition::new(x, y))?;
+    }
     Ok(())
 }
 
@@ -1595,7 +1690,12 @@ fn sidebar(app: AppHandle, action: String, url: Option<String>) -> Result<(), St
     Ok(())
 }
 
-/// Spaces inside Study/Life: switch, create, delete.
+#[tauri::command]
+fn space_menu(app: AppHandle, parent: String, x: f64, y: f64) -> Result<(), String> {
+    popup_spaces(&app, &parent, x, y).map_err(|e| e.to_string())
+}
+
+/// Spaces inside Study/Life: switch, create, rename, delete.
 #[tauri::command]
 fn space(
     app: AppHandle,
@@ -1606,7 +1706,8 @@ fn space(
     let id = id.unwrap_or_default();
     match action.as_str() {
         "switch" => open_space(&app, &id),
-        "create" => create_space(&app, &id, name.as_deref().unwrap_or(""))?,
+        "create" => create_space(&app, &id, name.as_deref())?,
+        "rename" => rename_space(&app, &id, name.as_deref().unwrap_or(""))?,
         "delete" => delete_space(&app, &id),
         _ => {}
     }
@@ -1929,6 +2030,14 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
                     }
                 }
             }
+            t if t.starts_with("spc|") => open_space(app, &t[4..]),
+            t if t.starts_with("spcnew|") => {
+                let _ = create_space(app, &t[7..], None);
+            }
+            t if t.starts_with("spcren|") => {
+                let _ = app.emit_to("ui", "rename-space", t[7..].to_string());
+            }
+            t if t.starts_with("spcdel|") => delete_space(app, &t[7..]),
             t if t.starts_with("tab_") => {
                 let n: usize = t[4..].parse().unwrap_or(1);
                 let target = {
@@ -2079,7 +2188,8 @@ fn main() {
             sidebar,
             tab_drag,
             resize,
-            space
+            space,
+            space_menu
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");
