@@ -75,6 +75,8 @@ struct Browser {
     next_id: u32,
     /// Recently closed tabs (url, workspace), newest last, for Cmd+Shift+T
     closed: Vec<(String, String)>,
+    /// "Clear website data" was chosen once; a second choice within 6 s confirms it
+    clear_armed: Option<u64>,
     /// A tab is being dragged over the page area: websites are hidden so drop zones show
     dragging: bool,
     /// What the side panel webview currently has loaded
@@ -93,6 +95,7 @@ impl Default for Browser {
             last_space: HashMap::new(),
             next_id: 0,
             closed: Vec::new(),
+            clear_armed: None,
             dragging: false,
             panel_loaded: None,
         }
@@ -213,6 +216,8 @@ struct Prefs {
     panel_open: bool,
     /// Block distracting sites in the Study workspace
     focus_block: bool,
+    /// Tell websites Ascent is Safari (fixes Google Docs warnings). Off = WebKit's own identity.
+    safari_ua: bool,
     /// Share of the page the left split pane gets (dragged by the user)
     split_ratio: f64,
     /// Side panel width (dragged by the user)
@@ -236,6 +241,7 @@ impl Default for Prefs {
             vertical_tabs: false,
             panel_open: false,
             focus_block: true,
+            safari_ua: true,
             split_ratio: 0.5,
             panel_w: geometry::PANEL_W,
             distractions: [
@@ -1197,7 +1203,11 @@ fn open_tab_in(
             _ => true,
         });
     #[cfg(target_os = "macos")]
-    let builder = builder.user_agent(SAFARI_UA);
+    let builder = if prefs(app).safari_ua {
+        builder.user_agent(SAFARI_UA)
+    } else {
+        builder
+    };
 
     window
         .add_child(
@@ -2304,6 +2314,14 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             "CmdOrCtrl+Shift+T",
         )?)
         .item(&item("show_library", "Show All History", "CmdOrCtrl+Y")?)
+        .separator()
+        .item(&plain("clear_data", "Clear Cache and Website Data…")?)
+        .build()?;
+    let develop = SubmenuBuilder::new(app, "Develop")
+        .item(&plain(
+            "toggle_ua",
+            "Identify as Safari (on/off, new tabs)",
+        )?)
         .build()?;
     let bookmarks = SubmenuBuilder::new(app, "Bookmarks")
         .item(&item("bookmark", "Add or Remove Bookmark", "CmdOrCtrl+D")?)
@@ -2349,6 +2367,7 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             &bookmarks,
             &workspaces,
             &window,
+            &develop,
         ])
         .build()?;
     app.set_menu(menu)?;
@@ -2413,6 +2432,58 @@ fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             }
             "ws_study" => switch_workspace(app, "study"),
             "ws_life" => switch_workspace(app, "life"),
+            "clear_data" => {
+                // ask twice: this signs you out of every site
+                let armed = {
+                    let st = app.state::<AppState>();
+                    let mut b = st.browser.lock().unwrap();
+                    let ok = b.clear_armed.is_some_and(|t| now_ms() - t < 6000);
+                    b.clear_armed = if ok { None } else { Some(now_ms()) };
+                    ok
+                };
+                if !armed {
+                    let _ = app.emit_to(
+                        "ui",
+                        "toast",
+                        "Choose Clear Cache again within 6 s to confirm: it signs you out of every site",
+                    );
+                } else {
+                    let ids: Vec<u32> = app
+                        .state::<AppState>()
+                        .browser
+                        .lock()
+                        .unwrap()
+                        .tabs
+                        .iter()
+                        .map(|t| t.id)
+                        .collect();
+                    // every tab shares one website data store, so one call clears it all
+                    let cleared = ids
+                        .first()
+                        .and_then(|id| app.get_webview(&label(*id)))
+                        .map(|wv| wv.clear_all_browsing_data().is_ok())
+                        .unwrap_or(false);
+                    for id in ids {
+                        if let Some(wv) = app.get_webview(&label(id)) {
+                            let _ = wv.eval("location.reload()");
+                        }
+                    }
+                    let _ = app.emit_to(
+                        "ui",
+                        "toast",
+                        if cleared { "Cache and website data cleared" } else { "Couldn't clear website data" },
+                    );
+                }
+            }
+            "toggle_ua" => {
+                let on = !prefs(app).safari_ua;
+                update_prefs(app, |p| p.safari_ua = on);
+                let _ = app.emit_to(
+                    "ui",
+                    "toast",
+                    if on { "New tabs identify as Safari" } else { "New tabs use WebKit's own identity" },
+                );
+            }
             "focus_toggle" => {
                 let on = !prefs(app).focus_block;
                 update_prefs(app, |p| p.focus_block = on);

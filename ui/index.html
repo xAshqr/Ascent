@@ -525,7 +525,7 @@ function toast(msg) {
   const t = $("toast"), m = String(msg);
   const anchor = /^Download/.test(m) ? $("dl") : /^Bookmark/.test(m) ? $("star") : $("vert");
   t.textContent = m;
-  t.classList.toggle("err", /fail|isn't|Nothing|No closed/i.test(m));
+  t.classList.toggle("err", /fail|isn't|Nothing|No closed|Couldn't|signs you out/i.test(m));
   const r = anchor.getBoundingClientRect();
   t.style.top = (r.top) + "px";
   t.style.right = (window.innerWidth - r.left + 6) + "px";
