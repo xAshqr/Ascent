@@ -122,11 +122,6 @@ footer a { color: var(--muted); }
     <span class="go">Open →</span>
   </a>
 
-  <section>
-    <h2>Most visited</h2>
-    <div class="tiles" id="top"></div>
-  </section>
-
   <section id="bmSection" hidden>
     <h2>Bookmarks</h2>
     <div class="tiles" id="bm"></div>
@@ -178,8 +173,6 @@ async function load() {
   if (d.accent) document.documentElement.style.setProperty("--accent", d.accent);
   document.getElementById("wsName").textContent = d.workspace === "life" ? "Life" : "Study";
   document.getElementById("wsNote").textContent = d.workspace === "life" ? "Anything goes here." : d.focusBlock ? "Distracting sites are blocked here." : "Distraction blocking is off.";
-  document.getElementById("top").innerHTML = d.top.length ? d.top.map(t => tile(t.url, t.display)).join("")
-    : `<div class="empty">Sites you visit often will show up here.</div>`;
   document.getElementById("bmSection").hidden = !d.bookmarks.length;
   document.getElementById("bm").innerHTML = d.bookmarks.map(b => tile(b.url, b.title || host(b.url))).join("");
   const p = d.protection, sh = document.getElementById("shield");
