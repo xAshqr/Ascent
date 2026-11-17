@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod capture;
 mod favicon;
 mod geometry;
 mod ics;
@@ -133,6 +134,20 @@ impl Browser {
         let act = self.active?;
         (act == a || act == b).then_some((a, b))
     }
+}
+
+/// A page waiting in the Study lobby's inbox: saved with Shift+Cmd+S, or collected when
+/// you opened a Google file or PDF in the Study workspace.
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct StudyCapture {
+    url: String,
+    title: String,
+    at: u64,
+    /// Title of the Classroom or ManageBac page you came from, if any (names the class)
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    key: String,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -305,7 +320,10 @@ struct Store {
     done_items: Vec<String>,
     /// Pages saved with Shift+Cmd+S, waiting to be filed under a subject in the Study lobby
     #[serde(default)]
-    study_inbox: Vec<Entry>,
+    study_inbox: Vec<StudyCapture>,
+    /// Resources already filed or discarded, so opening them again doesn't re-collect them
+    #[serde(default)]
+    study_seen: Vec<String>,
 }
 
 #[derive(Clone, Serialize, Default)]
@@ -331,6 +349,8 @@ struct AppState {
     calendar_path: PathBuf,
     /// The Study lobby's data: setup, sessions, cards, resources
     study_path: PathBuf,
+    /// The last Classroom or ManageBac page opened: (title, url, when)
+    school_page: Mutex<Option<(String, String, u64)>>,
 }
 
 #[derive(Clone, Serialize)]
@@ -1159,9 +1179,10 @@ fn open_tab_in(
                 let st = app.state::<AppState>();
                 let mut s = st.store.lock().unwrap();
                 if let Some(e) = s.history.iter_mut().rev().take(5).find(|e| e.url == url) {
-                    e.title = title;
+                    e.title = title.clone();
                 }
             }
+            study_title(&app, &url, &title);
             emit_state(&app);
         })
         .on_page_load(move |wv, payload| {
@@ -1205,6 +1226,7 @@ fn open_tab_in(
                     }
                 }
                 save_store(&st);
+                study_capture(&app, id, &url);
             }
             emit_state(&app);
         })
@@ -2145,15 +2167,146 @@ fn study_save(app: AppHandle, data: serde_json::Value) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
+/// Takes a page out of the inbox once it's filed or discarded, and remembers it so
+/// opening it again doesn't bring it back.
 #[tauri::command]
 fn study_inbox_remove(app: AppHandle, url: String) {
     let st = app.state::<AppState>();
-    st.store
+    {
+        let mut s = st.store.lock().unwrap();
+        let keys: Vec<String> = s
+            .study_inbox
+            .iter()
+            .filter(|e| e.url == url)
+            .map(|e| e.key.clone())
+            .filter(|k| !k.is_empty())
+            .collect();
+        s.study_inbox.retain(|e| e.url != url);
+        for k in keys {
+            if !s.study_seen.contains(&k) {
+                s.study_seen.push(k);
+            }
+        }
+        let extra = s.study_seen.len().saturating_sub(5000);
+        if extra > 0 {
+            s.study_seen.drain(0..extra);
+        }
+    }
+    save_store(&st);
+}
+
+/// Title of the Classroom/ManageBac page opened in the last 15 minutes, if any.
+fn recent_school_page(st: &AppState) -> String {
+    st.school_page
         .lock()
         .unwrap()
-        .study_inbox
-        .retain(|e| e.url != url);
+        .clone()
+        .filter(|(_, _, at)| now_ms().saturating_sub(*at) < 15 * 60_000)
+        .map(|(t, _, _)| t)
+        .unwrap_or_default()
+}
+
+/// Called when a page finishes loading in a tab: remembers school pages, and collects
+/// Google files and PDFs opened in the Study workspace into the lobby's inbox.
+fn study_capture(app: &AppHandle, id: u32, url: &str) {
+    let st = app.state::<AppState>();
+    let (ws, title) = {
+        let b = st.browser.lock().unwrap();
+        match b.tabs.iter().find(|t| t.id == id) {
+            Some(t) => (t.workspace.clone(), t.title.clone()),
+            None => return,
+        }
+    };
+    if capture::is_school_page(url) {
+        *st.school_page.lock().unwrap() = Some((title, url.to_string(), now_ms()));
+        return;
+    }
+    if parent_of(&ws) != "study" {
+        return;
+    }
+    let Some(key) = capture::study_key(url) else {
+        return;
+    };
+    let from = recent_school_page(&st);
+    {
+        let mut s = st.store.lock().unwrap();
+        if s.study_seen.contains(&key) || s.study_inbox.iter().any(|e| e.key == key) {
+            return;
+        }
+        s.study_inbox.push(StudyCapture {
+            url: url.to_string(),
+            title: capture::clean_title(&title),
+            at: now_ms(),
+            from,
+            key,
+        });
+        let extra = s.study_inbox.len().saturating_sub(300);
+        if extra > 0 {
+            s.study_inbox.drain(0..extra);
+        }
+    }
     save_store(&st);
+    let _ = app.emit("study_inbox", ());
+}
+
+/// A page's real title arrived: pass it on to the inbox and the remembered school page.
+fn study_title(app: &AppHandle, url: &str, title: &str) {
+    let st = app.state::<AppState>();
+    if let Some(p) = st.school_page.lock().unwrap().as_mut() {
+        if p.1 == url {
+            p.0 = title.to_string();
+        }
+    }
+    let changed = {
+        let mut s = st.store.lock().unwrap();
+        match s.study_inbox.iter_mut().rev().find(|e| e.url == url) {
+            Some(e) => {
+                e.title = capture::clean_title(title);
+                true
+            }
+            None => false,
+        }
+    };
+    if changed {
+        save_store(&st);
+        let _ = app.emit("study_inbox", ());
+    }
+}
+
+/// Asks your Classroom script (the calendar link on script.google.com) for the files and links
+/// teachers posted, with their class and Classroom topic. Runs off the main thread.
+#[tauri::command]
+async fn classroom_resources(app: AppHandle) -> Result<serde_json::Value, String> {
+    use std::io::Read;
+    let feed = prefs(&app)
+        .calendars
+        .into_iter()
+        .find(|c| c.url.contains("script.google.com"))
+        .ok_or("no Classroom script link on the Calendars page")?;
+    let sep = if feed.url.contains('?') { '&' } else { '?' };
+    let url = format!("{}{}format=resources", feed.url.trim(), sep);
+    let resp = ureq::get(&url)
+        .timeout(Duration::from_secs(60))
+        .call()
+        .map_err(|e| match e {
+            ureq::Error::Status(code, _) => format!("Google answered {code}"),
+            other => other.to_string(),
+        })?;
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take(20_000_000)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    let text = String::from_utf8_lossy(&buf);
+    if text.trim_start().starts_with("BEGIN:VCALENDAR") {
+        return Err(
+            "your Classroom script is the old version: paste the new one and redeploy".into(),
+        );
+    }
+    serde_json::from_str(&text).map_err(|_| {
+        let start: String = text.trim().chars().take(80).collect();
+        format!("the script answered something unexpected: {start}")
+    })
 }
 
 /// Shift+Cmd+S: put the current page in the Study lobby's inbox.
@@ -2166,15 +2319,20 @@ fn save_page_to_study(app: &AppHandle) -> &'static str {
             _ => return "Open a web page first, then save it",
         }
     };
+    let key = capture::study_key(&url).unwrap_or_else(|| format!("u:{url}"));
+    let from = recent_school_page(&st);
     {
         let mut s = st.store.lock().unwrap();
-        if s.study_inbox.iter().any(|e| e.url == url) {
+        if s.study_inbox.iter().any(|e| e.url == url || e.key == key) {
             return "Already waiting in your Study inbox";
         }
-        s.study_inbox.push(Entry {
+        s.study_seen.retain(|k| *k != key);
+        s.study_inbox.push(StudyCapture {
             url,
-            title,
+            title: capture::clean_title(&title),
             at: now_ms(),
+            from,
+            key,
         });
     }
     save_store(&st);
@@ -2775,6 +2933,7 @@ fn main() {
                 ),
                 calendar_path,
                 study_path,
+                school_page: Mutex::new(None),
             });
             let calendar_handle = handle.clone();
             std::thread::spawn(move || calendar_loop(calendar_handle));
@@ -2882,7 +3041,8 @@ fn main() {
             classroom_script,
             study_load,
             study_save,
-            study_inbox_remove
+            study_inbox_remove,
+            classroom_resources
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");

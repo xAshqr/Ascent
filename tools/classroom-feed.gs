@@ -1,54 +1,66 @@
 /**
- * Ascent: Google Classroom -> private calendar feed
+ * Ascent: Google Classroom -> private calendar feed, study resources, and a tidy Drive
  *
- * Ecolint has switched off Classroom's iCal links, so this small script makes one for you.
- * It runs in YOUR Google account (script.google.com), reads YOUR Classroom assignments with
- * Google's official Classroom API, and serves them as a calendar link only Ascent knows.
- * Turned-in work is marked as done.
+ * Runs in YOUR Google account (script.google.com) and reads YOUR Classroom with Google's
+ * official Classroom API:
+ *  - Calendar: your assignments and due dates, served as a link only Ascent knows.
+ *    Turned-in work is marked as done.
+ *  - Resources: the files and links teachers post (in assignments and materials), with their
+ *    class and Classroom topic, so Ascent's Study lobby files them by itself.
+ *  - Drive: once an hour, sorts those files into  Ascent / <class> / <topic>  in your Drive.
+ *    Past papers, mark schemes, worksheets and PDFs are COPIED (yours to annotate); notes,
+ *    slides and docs teachers keep editing get a SHORTCUT (always the latest version).
+ *    Your own submissions are never copied or moved.
  *
- * Setup (about 5 minutes):
- *  1. Go to script.google.com with your Ecolint account -> New project. Name it "Ascent Classroom feed".
- *  2. Delete what's there and paste this whole file.
- *  3. Change TOKEN below to a long random string (mash the keyboard, 30+ letters/numbers).
- *  4. Left sidebar: Services (+) -> "Google Classroom API" -> Add.
- *     Then Project Settings (gear) -> tick "Show appsscript.json manifest file in editor", open
- *     appsscript.json and add the "oauthScopes" list shown at the bottom of this file.
- *  5. Choose the function "test" at the top and click Run. Allow access when Google asks.
- *     The log should say how many assignments it found.
- *  6. Deploy -> New deployment -> type "Web app". Execute as: Me. Who has access: Anyone.
- *     (If "Anyone" isn't offered, pick what is and tell Claude.)
- *  7. Copy the Web app URL, add  ?token=YOUR_TOKEN  to the end, and paste the result into
- *     Ascent -> Calendars, named "Classroom".
+ * Setup / update:
+ *  1. script.google.com (Ecolint account) -> your "Ascent Classroom feed" project.
+ *  2. Copy your TOKEN line, select everything, paste this whole file, put your TOKEN line back.
+ *  3. Project Settings (gear) -> "Show appsscript.json" -> open appsscript.json and replace it
+ *     with the version at the bottom of this file. Save (Cmd+S).
+ *  4. Choose "setup" at the top -> Run -> allow access (Google now also asks for Drive).
+ *     The log shows how many assignments and resources it found, and sorts your Drive once.
+ *  5. Deploy -> Manage deployments -> pencil -> Version: New version -> Deploy.
+ *     The link stays the same, so nothing changes in Ascent.
  *
- * Privacy: the feed only answers when the token matches, and it only contains assignment
- * titles, classes and due dates. Change TOKEN (and redeploy) to cut off an old link.
+ * Privacy: the link only answers when the token matches. Change TOKEN and redeploy to cut off
+ * an old link. The Drive sorting only touches the "Ascent" folder it creates.
  */
 
 const TOKEN = 'CHANGE-ME-to-a-long-random-string';
 const DAYS_BACK = 21;     // include work due up to 3 weeks ago (for overdue items)
 const DAYS_AHEAD = 120;   // and up to 4 months ahead
-const SKIPPED = [];       // classes the API wouldn't show (reported by test)
+const ROOT_FOLDER = 'Ascent';
+const SKIPPED = [];       // classes the API wouldn't show (reported by setup)
 
 function doGet(e) {
   if (!e || !e.parameter || e.parameter.token !== TOKEN || TOKEN.indexOf('CHANGE-ME') === 0) {
     return ContentService.createTextOutput('Not allowed');
   }
+  if (e.parameter.format === 'resources') {
+    return ContentService.createTextOutput(JSON.stringify(buildResources_())).setMimeType(ContentService.MimeType.JSON);
+  }
   return ContentService.createTextOutput(buildCalendar_()).setMimeType(ContentService.MimeType.ICAL);
 }
 
-/** Run this once from the editor to grant access and check it works. */
-function test() {
+/** Run once after pasting: grants access, checks everything, sorts Drive, and turns on hourly sorting. */
+function setup() {
   const ics = buildCalendar_();
-  const n = (ics.match(/BEGIN:VEVENT/g) || []).length;
-  Logger.log('Found ' + n + ' assignments with due dates.');
+  Logger.log('Calendar: ' + (ics.match(/BEGIN:VEVENT/g) || []).length + ' assignments with due dates.');
+  const res = buildResources_();
+  Logger.log('Resources: ' + res.items.length + ' files and links from ' + res.courses.length + ' classes.');
   if (SKIPPED.length) Logger.log('Skipped ' + SKIPPED.length + ' class(es):\n' + SKIPPED.join('\n'));
-  Logger.log('First lines:\n' + ics.split('\r\n').slice(0, 14).join('\n'));
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'organiseDrive').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('organiseDrive').timeBased().everyHours(1).create();
+  organiseDrive();
 }
+
+/** The old name, kept so "test" still works. */
+function test() { setup(); }
 
 function buildCalendar_() {
   const now = Date.now(), from = now - DAYS_BACK * 864e5, to = now + DAYS_AHEAD * 864e5;
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Ascent//Classroom feed//EN', 'X-WR-CALNAME:Classroom'];
-  const courses = listAll_(t => Classroom.Courses.list({ studentId: 'me', courseStates: ['ACTIVE'], pageToken: t }), 'courses');
+  const courses = activeCourses_();
   courses.forEach(course => {
     let work;
     try {
@@ -109,14 +121,129 @@ function stamp_(ms) {
     pad_(x.getUTCHours(), 2) + pad_(x.getUTCMinutes(), 2) + '00Z';
 }
 
+// ---------- resources ----------
+
+function activeCourses_() {
+  return listAll_(t => Classroom.Courses.list({ studentId: 'me', courseStates: ['ACTIVE'], pageToken: t }), 'courses');
+}
+
+/** Every file and link teachers posted, with class and Classroom topic. */
+function buildResources_() {
+  const items = [], seen = {}, courses = activeCourses_();
+  courses.forEach(course => {
+    const topics = {};
+    try {
+      listAll_(t => Classroom.Courses.Topics.list(course.id, { pageToken: t }), 'topic').forEach(x => topics[x.topicId] = x.name);
+    } catch (err) { /* topics are optional */ }
+    const posts = [];
+    try { listAll_(t => Classroom.Courses.CourseWork.list(course.id, { pageToken: t, pageSize: 100 }), 'courseWork').forEach(w => posts.push(w)); }
+    catch (err) { SKIPPED.push(course.name + ' (assignments: ' + String(err.message || err).slice(0, 60) + ')'); }
+    try { listAll_(t => Classroom.Courses.CourseWorkMaterials.list(course.id, { pageToken: t, pageSize: 100 }), 'courseWorkMaterial').forEach(w => posts.push(w)); }
+    catch (err) { SKIPPED.push(course.name + ' (materials: ' + String(err.message || err).slice(0, 60) + ')'); }
+    posts.forEach(post => {
+      (post.materials || []).forEach(m => {
+        const it = materialItem_(m);
+        if (!it || seen[course.id + ' ' + it.url]) return; // the same file posted twice
+        seen[course.id + ' ' + it.url] = true;
+        it.course = course.name; it.courseId = course.id;
+        it.topic = topics[post.topicId] || '';
+        it.post = post.title || '';
+        it.posted = post.creationTime || '';
+        items.push(it);
+      });
+    });
+  });
+  return { generated: new Date().toISOString(), courses: courses.map(c => ({ id: c.id, name: c.name, section: c.section || '' })), items: items };
+}
+
+/** One attachment -> { type, title, url, driveId }. Student copies (your own work) are skipped. */
+function materialItem_(m) {
+  if (m.driveFile) {
+    if (m.driveFile.shareMode === 'STUDENT_COPY') return null;
+    const f = m.driveFile.driveFile || {};
+    if (!f.id) return null;
+    return { type: 'drive', title: f.title || 'Untitled', url: f.alternateLink || ('https://drive.google.com/file/d/' + f.id + '/view'), driveId: f.id };
+  }
+  if (m.youtubeVideo) return { type: 'video', title: m.youtubeVideo.title || 'Video', url: m.youtubeVideo.alternateLink || ('https://www.youtube.com/watch?v=' + m.youtubeVideo.id) };
+  if (m.link) return { type: 'link', title: m.link.title || m.link.url, url: m.link.url };
+  if (m.form) return { type: 'form', title: m.form.title || 'Form', url: m.form.formUrl };
+  return null;
+}
+
+// ---------- Drive: Ascent / class / topic ----------
+
+/** Copy things that don't change and that you'd write on; shortcut things teachers keep editing. */
+function shouldCopy_(file) {
+  const mime = file.getMimeType(), name = file.getName();
+  if (/^application\/vnd\.google-apps\./.test(mime)) {
+    // Google Docs/Sheets: only copy the ones that are clearly papers or worksheets; never slides
+    return mime !== 'application/vnd.google-apps.presentation' && /paper|mark ?scheme|\bms\b|worksheet|questions|practice|test|quiz/i.test(name);
+  }
+  return true; // PDFs, Word files, images: static, so copy
+}
+
+function folderIn_(parent, name) {
+  const clean = String(name || 'General').replace(/[\\/:*?"<>|]/g, '-').slice(0, 80).trim() || 'General';
+  const it = parent.getFoldersByName(clean);
+  return it.hasNext() ? it.next() : parent.createFolder(clean);
+}
+
+/** Runs every hour (set up by "setup"). Handles up to 40 new files per run to stay within time limits. */
+function organiseDrive() {
+  const props = PropertiesService.getUserProperties();
+  const rootIt = DriveApp.getRootFolder().getFoldersByName(ROOT_FOLDER);
+  const root = rootIt.hasNext() ? rootIt.next() : DriveApp.getRootFolder().createFolder(ROOT_FOLDER);
+  const res = buildResources_();
+  let done = 0, copied = 0, shortcuts = 0, failed = 0;
+  for (const it of res.items) {
+    if (it.type !== 'drive' || props.getProperty('drive:' + it.driveId)) continue;
+    if (done >= 40) break;
+    done++;
+    let how = 'failed';
+    try {
+      const folder = folderIn_(folderIn_(root, it.course), it.topic || 'General');
+      const file = DriveApp.getFileById(it.driveId);
+      if (shouldCopy_(file)) {
+        try { file.makeCopy(file.getName(), folder); how = 'copy'; copied++; }
+        catch (err) { folder.createShortcut(it.driveId); how = 'shortcut'; shortcuts++; } // the owner blocked copying
+      } else {
+        folder.createShortcut(it.driveId); how = 'shortcut'; shortcuts++;
+      }
+    } catch (err) {
+      failed++; // no access to the file right now; try again next run, give up after 3 tries
+      const tries = Number(props.getProperty('fail:' + it.driveId) || 0) + 1;
+      props.setProperty('fail:' + it.driveId, String(tries));
+      if (tries < 3) continue;
+    }
+    props.setProperty('drive:' + it.driveId, how);
+  }
+  Logger.log('Drive: ' + copied + ' copied, ' + shortcuts + ' shortcuts, ' + failed + ' not reachable.');
+}
+
 /*
- * appsscript.json: add this inside the outer { } (keep what's already there, add a comma before it):
+ * appsscript.json: replace its contents with this (Project Settings -> Show appsscript.json).
  *
- *  "oauthScopes": [
- *    "https://www.googleapis.com/auth/classroom.courses.readonly",
- *    "https://www.googleapis.com/auth/classroom.coursework.me.readonly"
- *  ]
+ * {
+ *   "timeZone": "Europe/Zurich",
+ *   "dependencies": {
+ *     "enabledAdvancedServices": [
+ *       { "userSymbol": "Classroom", "serviceId": "classroom", "version": "v1" }
+ *     ]
+ *   },
+ *   "oauthScopes": [
+ *     "https://www.googleapis.com/auth/classroom.courses.readonly",
+ *     "https://www.googleapis.com/auth/classroom.coursework.me.readonly",
+ *     "https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly",
+ *     "https://www.googleapis.com/auth/classroom.topics.readonly",
+ *     "https://www.googleapis.com/auth/drive",
+ *     "https://www.googleapis.com/auth/script.scriptapp"
+ *   ],
+ *   "webapp": { "executeAs": "USER_DEPLOYING", "access": "ANYONE_ANONYMOUS" },
+ *   "exceptionLogging": "STACKDRIVER",
+ *   "runtimeVersion": "V8"
+ * }
  *
- * These are the student "see my own classes and my own work" permissions. Without them Apps
- * Script may ask for teacher-level access, which Google refuses for students.
+ * classroom.* are the student "see my own classes" permissions (teacher-level ones are refused
+ * for students). drive lets the script copy files and make shortcuts in your Drive;
+ * script.scriptapp lets "setup" turn on the hourly sorting.
  */

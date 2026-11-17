@@ -128,9 +128,15 @@ textarea { min-height: 84px; resize: vertical; }
 .subjects button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 0 0 1px var(--line); font-weight: 600; }
 .subjects .n { font-variant-numeric: tabular-nums; font-weight: 400; color: var(--scree); }
 .inbox { border-radius: 14px; padding: 14px 16px; margin-bottom: 24px; background: color-mix(in srgb, var(--accent) 8%, var(--paper)); box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 30%, var(--line)); }
-.inbox .it { display: grid; grid-template-columns: minmax(0, 1fr) 150px 130px auto auto; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
+.inbox .it { display: grid; grid-template-columns: minmax(0, 1fr) 150px 190px auto auto; gap: 8px; align-items: center; padding: 8px 0; border-top: 1px solid var(--line); }
 .inbox .it:first-of-type { border-top: 0; }
 .inbox .it a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inbox .it .sub2, .item .sub2 { display: block; font-size: 12px; color: var(--scree); }
+.autonote { margin-bottom: 22px; font-size: 14px; }
+.autonote summary { cursor: pointer; color: var(--scree); }
+.autorow { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.autorow a { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item.editing { grid-template-columns: 120px minmax(0, 1fr) auto auto; }
 .addres { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) 130px 150px auto; gap: 8px; align-items: end; margin-bottom: 8px; }
 .addres .ms { grid-column: 1 / 3; }
 .topicgroup { margin-top: 26px; }
@@ -168,6 +174,8 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
 .scroll { overflow-x: auto; }
 .tag { font-size: 12px; padding: 1px 7px; border-radius: 6px; border: 1px solid var(--line); white-space: nowrap; }
 .tag.r { border-color: var(--accent); color: var(--accent); }
+.classrow { display: grid; grid-template-columns: minmax(0, 1fr) 220px 50px; gap: 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.classrow .warn { color: var(--warn); }
 .subj { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 14px; display: grid; gap: 10px; }
 .bounds { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
 .bounds label { font-size: 12px; color: var(--scree); display: grid; gap: 2px; }
@@ -235,12 +243,14 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
   <!-- RESOURCES -->
   <section class="view" id="v-resources">
     <div class="inbox" id="inbox" hidden></div>
+    <details class="autonote" id="autoNote" hidden></details>
     <div class="res">
       <div class="subjects" id="resSubs" role="group" aria-label="Subject"></div>
       <div>
         <div class="row" style="justify-content:space-between;margin-bottom:14px">
           <h2 style="margin:0" id="resTitle">Resources</h2>
-          <input class="search" id="resSearch" type="search" placeholder="Search this subject" aria-label="Search resources">
+          <span class="row"><button class="btn ghost sm" id="syncBtn" type="button">Check Classroom now</button>
+          <input class="search" id="resSearch" type="search" placeholder="Search this subject" aria-label="Search resources"></span>
         </div>
         <form id="resForm" class="panel" style="padding:14px 16px">
           <div class="addres">
@@ -368,11 +378,17 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
         </div>
         <div>
           <h2>Subjects</h2>
-          <p class="small muted" style="margin:0">Boundaries are the lowest percentage for each grade, from 2 up to 7. Topics: one per line.</p>
+          <p class="small muted" style="margin:0">Boundaries are the lowest percentage for each grade, from 2 up to 7. Topics: one per line. Resources are sorted into these topics.</p>
+          <div class="row" style="margin-top:8px"><button class="btn ghost sm" id="sylBtn" type="button">Use the IB syllabus topics for every subject</button><span class="msg" id="sylMsg"></span></div>
           <div id="sSubs"></div>
         </div>
         <div class="row"><button class="btn red" type="submit">Save setup</button><span class="msg" id="sMsg"></span></div>
       </form>
+      <div class="panel">
+        <h2>Your classes</h2>
+        <p class="small muted" style="margin-top:0">Which subject each Classroom and ManageBac class belongs to. Ascent guesses from the class name and learns when you correct a resource. Fix any that are wrong.</p>
+        <div id="classList"></div>
+      </div>
       <div class="panel">
         <h2>Bring over your v0 data</h2>
         <p class="small muted" style="margin-top:0">In the old web lobby, open Setup and click "Copy all data". Paste it here. This replaces what's in this lobby, except your resources.</p>
@@ -388,6 +404,7 @@ kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-
   </section>
 </div>
 
+<script src="syllabus.js"></script>
 <script>
 // ---- Pure logic (same rules as v0): ranks, scheduling, weekly target ----
 const DAY = 86400000;
@@ -498,7 +515,7 @@ function whenText(d) {
   const DEFAULT_TIERS = { 7: "Matterhorn", 6: "Eiger", 5: "Pilatus", 4: "Rigi", 3: "Jura", 2: "Base camp", 1: "Base camp" };
   const KINDS = { paper: "Past paper", markscheme: "Mark scheme", notes: "Notes", video: "Video", link: "Other" };
 
-  let S = null, INBOX = [], CAL = null, resSubject = null;
+  let S = null, INBOX = [], CAL = null, resSubject = null, editingRes = null;
 
   // ---------- saving ----------
   let saveTimer = null;
@@ -506,7 +523,8 @@ function whenText(d) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       try {
-        await invoke("study_save", { data: { version: 2, profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources } });
+        await invoke("study_save", { data: { version: 3, profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources,
+          classMap: S.classMap, classesConfirmed: S.classesConfirmed, classes: S.classes, pending: S.pending, dismissed: S.dismissed, lastSync: S.lastSync } });
         setStatus("Saved on this Mac");
       } catch (err) { setStatus("Couldn't save: " + err, true); }
     }, 250);
@@ -537,7 +555,8 @@ function whenText(d) {
     if (!resSubject || !subjects().some(s => s.id === resSubject)) resSubject = subjects()[0]?.id || null;
     renderLobby(); renderResources(); renderLogTopics(); renderLogResources(); renderHistory(); renderCardTopics(); renderDeck(); renderReviewCount();
     if (!setupDirty) renderSetup();
-    const n = INBOX.length; $("inboxBadge").hidden = !n; $("inboxBadge").textContent = n;
+    renderClasses();
+    const n = INBOX.length + S.pending.length; $("inboxBadge").hidden = !n; $("inboxBadge").textContent = n;
   }
 
   // ---------- lobby ----------
@@ -645,24 +664,38 @@ function whenText(d) {
     const sub = subjects().find(s => s.id === resSubject);
     $("resTitle").textContent = sub ? sub.name : "Resources";
     const curTopic = $("rTopic").value;
-    $("rTopic").innerHTML = '<option value="">General</option>' + (sub?.topics || []).map(t => `<option>${esc(t)}</option>`).join("");
+    $("rTopic").innerHTML = topicOptions(resSubject, "");
     if ([...$("rTopic").options].some(o => o.value === curTopic)) $("rTopic").value = curTopic;
     $("rMsWrap").hidden = $("rKind").value !== "paper";
 
-    // inbox: pages saved with Shift+Cmd+S
-    $("inbox").hidden = !INBOX.length;
-    $("inbox").innerHTML = INBOX.length ? `<h3>Saved pages to file (${INBOX.length})</h3>` + INBOX.map((e, i) => `<div class="it">
-      <a href="${esc(e.url)}" target="_blank" title="${esc(e.url)}">${esc(e.title || e.url)}</a>
-      <select data-is="${i}" aria-label="Subject">${subjects().map(s => `<option value="${esc(s.id)}" ${s.id === guessSubject(e) ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
-      <select data-ik="${i}" aria-label="Kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === guessKind(e) ? "selected" : ""}>${v}</option>`).join("")}</select>
-      <button class="btn sm" data-file="${i}">File it</button><button class="x" data-drop="${i}" aria-label="Discard">✕</button></div>`).join("") : "";
+    // inbox: things Ascent collected or you saved, that it couldn't sort with confidence
+    const box = inboxItems();
+    $("inbox").hidden = !box.length;
+    $("inbox").innerHTML = box.length ? `<h3>To sort (${box.length}) <span class="small muted" style="font-weight:400">Ascent's best guess is filled in. Check it and file.</span></h3>` + box.map((e, i) => {
+      const g = sortResource(e, subjects(), S.classMap);
+      const subj = g.subject || resSubject;
+      return `<div class="it">
+      <span style="min-width:0"><a href="${esc(e.url)}" target="_blank" title="${esc(e.url)}">${esc(e.title || e.url)}</a>${e.from || e.course ? `<span class="sub2">from ${esc(e.course || e.from)}</span>` : ""}</span>
+      <select data-is="${i}" aria-label="Subject">${subjectOptions(subj)}</select>
+      <select data-it="${i}" aria-label="Topic">${topicOptions(subj, g.topic)}</select>
+      <button class="btn sm" data-file="${i}">File it</button><button class="x" data-drop="${i}" aria-label="Discard">✕</button></div>`;
+    }).join("") : "";
+    $("inbox").querySelectorAll("[data-is]").forEach(sel => sel.onchange = () => { $("inbox").querySelector(`[data-it="${sel.dataset.is}"]`).innerHTML = topicOptions(sel.value, ""); });
     $("inbox").querySelectorAll("[data-file]").forEach(b => b.onclick = async () => {
-      const i = +b.dataset.file, e = INBOX[i];
-      S.resources.push({ id: uid(), subject: $("inbox").querySelector(`[data-is="${i}"]`).value, topic: "", kind: $("inbox").querySelector(`[data-ik="${i}"]`).value,
-        title: (e.title || e.url).slice(0, 140), url: e.url, markscheme: "", added: Date.now(), attempts: [] });
-      save(); await dropInbox(e.url);
+      const i = +b.dataset.file, e = box[i];
+      const subject = $("inbox").querySelector(`[data-is="${i}"]`).value, topic = $("inbox").querySelector(`[data-it="${i}"]`).value;
+      learnClass(e.course || e.from, subject);
+      addResource(e, subject, topic, false);
+      await removeFromInbox(e);
     });
-    $("inbox").querySelectorAll("[data-drop]").forEach(b => b.onclick = () => dropInbox(INBOX[+b.dataset.drop].url));
+    $("inbox").querySelectorAll("[data-drop]").forEach(b => b.onclick = () => removeFromInbox(box[+b.dataset.drop], true));
+
+    // filed by Ascent on its own in the last 7 days, so you can check them
+    const autos = S.resources.filter(r => r.auto && Date.now() - r.added < 7 * DAY).sort((a, b) => b.added - a.added);
+    $("autoNote").hidden = !autos.length;
+    $("autoNote").innerHTML = autos.length ? `<summary>Ascent filed ${autos.length} resource${autos.length === 1 ? "" : "s"} by itself this week</summary>` +
+      autos.slice(0, 40).map(r => `<div class="autorow"><a href="${esc(r.url)}" target="_blank">${esc(r.title)}</a><span class="muted">${esc(subName(r.subject))}${r.topic ? ", " + esc(r.topic) : ""}</span><button class="x" data-edit-r="${esc(r.id)}">Change</button></div>`).join("") : "";
+    $("autoNote").querySelectorAll("[data-edit-r]").forEach(b => b.onclick = () => { const r = S.resources.find(x => x.id === b.dataset.editR); resSubject = r.subject; editingRes = r.id; renderResources(); });
 
     const q = $("resSearch").value.trim().toLowerCase();
     const list = S.resources.filter(r => r.subject === resSubject && (!q || (r.title + " " + r.topic + " " + r.url).toLowerCase().includes(q)));
@@ -670,7 +703,8 @@ function whenText(d) {
       $("resList").innerHTML = `<div class="calm" style="margin-top:22px">${q ? "Nothing matches that search." : `No ${esc(sub?.name || "")} resources yet. Paste a link above, or press <kbd>⇧⌘S</kbd> on any page.`}</div>`;
       return;
     }
-    const topics = [...new Set(list.map(r => r.topic || ""))].sort((a, b) => (a === "") - (b === "") || (sub?.topics.indexOf(a) ?? 0) - (sub?.topics.indexOf(b) ?? 0));
+    const order0 = sub ? topicsFor(sub).map(t => t.name) : [];
+    const topics = [...new Set(list.map(r => r.topic || ""))].sort((a, b) => (a === "") - (b === "") || order0.indexOf(a) - order0.indexOf(b));
     const order = { paper: 0, markscheme: 1, notes: 2, video: 3, link: 4 };
     $("resList").innerHTML = topics.map(t => {
       const items = list.filter(r => (r.topic || "") === t).sort((a, b) => order[a.kind] - order[b.kind] || b.added - a.added);
@@ -681,37 +715,109 @@ function whenText(d) {
       $("lSub").value = r.subject; renderLogTopics(); renderLogResources(); $("lRes").value = r.id; pickLogResource(); location.hash = "#log";
     });
     $("resList").querySelectorAll("[data-rdel]").forEach(b => b.onclick = () => armDelete(b, () => { S.resources = S.resources.filter(x => x.id !== b.dataset.rdel); save(); render(); }));
+    wireEditing();
   }
   function itemHtml(r) {
+    if (editingRes === r.id) return `<div class="item editing">
+      <select data-ek aria-label="Kind">${Object.entries(KINDS).map(([k, v]) => `<option value="${k}" ${k === r.kind ? "selected" : ""}>${v}</option>`).join("")}</select>
+      <span class="row" style="gap:8px;min-width:0"><input data-et value="${esc(r.title)}" aria-label="Name" style="flex:2;min-width:140px">
+        <select data-es aria-label="Subject" style="flex:1;min-width:120px">${subjectOptions(r.subject)}</select>
+        <select data-etp aria-label="Topic" style="flex:1;min-width:120px">${topicOptions(r.subject, r.topic)}</select></span>
+      <button class="btn sm" data-esave="${esc(r.id)}">Save</button><button class="x" data-ecancel>Cancel</button></div>`;
     const tries = (r.attempts || []).map(id => S.sessions.find(s => s.id === id)).filter(Boolean);
     const best = tries.length ? Math.max(...tries.map(pct)) : null;
     const score = r.kind !== "paper" ? "" : best === null ? `<span class="score muted">Not tried</span>`
       : `<span class="score ${best >= 70 ? "good" : best >= 50 ? "mid" : "low"}">Best ${Math.round(best)}%${tries.length > 1 ? `, ${tries.length} tries` : ""}</span>`;
-    const ms = r.markscheme ? `<span class="sub2"><a href="${esc(r.markscheme)}" target="_blank">Mark scheme</a></span>` : "";
+    const ms = r.markscheme ? `<a href="${esc(r.markscheme)}" target="_blank">Mark scheme</a>` : "";
+    const where = [ms, r.course || r.from ? "from " + esc(r.course || r.from) : ""].filter(Boolean).join(", ");
     return `<div class="item ${esc(r.kind)}"><span class="kind">${KINDS[r.kind] || "Other"}</span>
-      <span style="min-width:0"><a class="ti" href="${esc(r.url)}" target="_blank" title="${esc(r.url)}">${esc(r.title)}</a>${ms}</span>
-      <span class="row" style="gap:10px">${score}${r.kind === "paper" ? `<button class="btn ghost sm" data-log="${esc(r.id)}">Log a try</button>` : ""}</span>
+      <span style="min-width:0"><a class="ti" href="${esc(r.url)}" target="_blank" title="${esc(r.url)}">${esc(r.title)}</a>${where ? `<span class="sub2">${where}</span>` : ""}</span>
+      <span class="row" style="gap:10px">${score}${r.kind === "paper" ? `<button class="btn ghost sm" data-log="${esc(r.id)}">Log a try</button>` : ""}<button class="x" data-edit-r="${esc(r.id)}">Edit</button></span>
       <button class="x" data-rdel="${esc(r.id)}" aria-label="Delete ${esc(r.title)}">✕</button></div>`;
   }
-  // pick the subject whose name (or a common nickname) appears in the page's title or address
-  function guessSubject(e) {
-    let path = ""; try { path = new URL(e.url).pathname.replace(/[-_/]/g, " "); } catch {}
-    const t = (" " + e.title + " " + path + " ").toLowerCase(); // not the site name: "physicsandmathstutor" says nothing
-    const alias = { math: ["math", "maths", "aa ", "ai "], physics: ["physics"], cs: ["computer science", "comp sci", "computer-science"], geo: ["geography", "geo"], french: ["french", "français", "francais"], english: ["english", "lang lit"] };
-    const hit = subjects().find(s => [s.name.toLowerCase().split(" ")[0], ...(alias[s.id] || [])].some(w => w.trim() && t.includes(w)));
-    return hit ? hit.id : resSubject;
+  function wireEditing() {
+    $("resList").querySelectorAll("[data-edit-r]").forEach(b => b.onclick = () => { editingRes = b.dataset.editR; renderResources(); });
+    $("resList").querySelectorAll("[data-ecancel]").forEach(b => b.onclick = () => { editingRes = null; renderResources(); });
+    $("resList").querySelectorAll("[data-es]").forEach(sel => sel.onchange = () => { sel.closest(".item").querySelector("[data-etp]").innerHTML = topicOptions(sel.value, ""); });
+    $("resList").querySelectorAll("[data-esave]").forEach(b => b.onclick = () => {
+      const r = S.resources.find(x => x.id === b.dataset.esave), row = b.closest(".item");
+      const subject = row.querySelector("[data-es]").value;
+      if (subject !== r.subject) learnClass(r.course || r.from, subject);
+      Object.assign(r, { kind: row.querySelector("[data-ek]").value, title: row.querySelector("[data-et]").value.trim() || r.title, subject, topic: row.querySelector("[data-etp]").value, auto: false });
+      editingRes = null; save(); render();
+    });
+  }
+  function subjectOptions(sel) { return subjects().map(s => `<option value="${esc(s.id)}" ${s.id === sel ? "selected" : ""}>${esc(s.name)}</option>`).join(""); }
+  function topicOptions(subjectId, sel) {
+    const sub = subjects().find(s => s.id === subjectId);
+    const names = sub ? topicsFor(sub).map(t => t.name) : [];
+    if (sel && !names.includes(sel)) names.push(sel);
+    return `<option value="">General</option>` + names.map(n => `<option ${n === sel ? "selected" : ""}>${esc(n)}</option>`).join("");
   }
   function guessKind(e) {
     const s = (e.title + " " + e.url).toLowerCase();
-    if (/markscheme|mark scheme|\bms\b/.test(s)) return "markscheme";
-    if (/paper|\bp[123]\b|past/.test(s)) return "paper";
-    if (/youtube|youtu\.be|vimeo/.test(s)) return "video";
-    if (/notes|revision|summary|docs\.google/.test(s)) return "notes";
+    if (e.type === "video" || /youtube|youtu\.be|vimeo/.test(s)) return "video";
+    if (/markscheme|mark scheme|\bms\b|mark-scheme/.test(s)) return "markscheme";
+    if (/paper|\bp[123]\b|past|specimen/.test(s)) return "paper";
+    if (/notes|revision|summary|docs\.google|presentation|slides/.test(s)) return "notes";
     return "link";
   }
-  async function dropInbox(url) {
-    try { await invoke("study_inbox_remove", { url }); } catch {}
-    INBOX = INBOX.filter(e => e.url !== url); render();
+  const keyOf = e => e.key || (e.driveId ? "g:" + e.driveId : "u:" + e.url);
+  const haveKey = k => S.resources.some(r => (r.key || "u:" + r.url) === k || r.key === k);
+  // everything waiting to be sorted: pages Ascent collected, plus Classroom files it wasn't sure about
+  function inboxItems() { return [...INBOX.map(e => ({ ...e, source: "ascent" })), ...S.pending.map(e => ({ ...e, source: "classroom" }))]; }
+  function addResource(e, subject, topic, auto) {
+    if (haveKey(keyOf(e))) return;
+    S.resources.push({ id: uid(), key: keyOf(e), subject, topic: topic || "", kind: guessKind(e), title: String(e.title || e.url).slice(0, 160), url: e.url,
+      markscheme: "", added: Date.now(), attempts: [], auto: !!auto, from: e.from || "", course: e.course || "" });
+  }
+  async function removeFromInbox(e, discard) {
+    if (e.source === "classroom") {
+      S.pending = S.pending.filter(x => x.key !== e.key);
+      if (discard) S.dismissed.push(e.key);
+      save(); render(); return;
+    }
+    try { await invoke("study_inbox_remove", { url: e.url }); } catch {}
+    INBOX = INBOX.filter(x => x.url !== e.url); render();
+  }
+  // Remember which subject a class belongs to; forget it if the same class gets two subjects
+  function learnClass(name, subject) {
+    const k = sortNorm(name).trim();
+    if (!k || /^(managebac|classroom|google classroom|home|dashboard|tasks?)( managebac)?$/.test(k)) return;
+    if (S.classMap[k] && S.classMap[k] !== subject && !S.classesConfirmed.includes(k)) delete S.classMap[k];
+    else S.classMap[k] = subject;
+  }
+  // Sort what's waiting: anything Ascent is sure about gets filed; the rest stays to check
+  async function autoSort() {
+    let filed = 0;
+    for (const e of [...INBOX]) {
+      if (haveKey(keyOf(e))) { await removeFromInbox({ ...e, source: "ascent" }); continue; }
+      const g = sortResource(e, subjects(), S.classMap);
+      if (g.sure && g.subject) { addResource(e, g.subject, g.topic, true); filed++; await removeFromInbox({ ...e, source: "ascent" }); }
+    }
+    if (filed) { save(); setStatus(`Filed ${filed} new resource${filed === 1 ? "" : "s"} by itself`); render(); }
+  }
+  let syncing = false;
+  async function syncClassroom(manual) {
+    if (syncing) return; syncing = true;
+    if (manual) setStatus("Checking Classroom…");
+    try {
+      const res = await invoke("classroom_resources");
+      for (const c of res.courses || []) if (!S.classes.includes(c.name)) S.classes.push(c.name);
+      let filed = 0, waiting = 0;
+      for (const it of res.items || []) {
+        const e = { key: it.driveId ? "g:" + it.driveId : "u:" + it.url, title: it.title, url: it.url, course: it.course, topic: it.topic, type: it.type, from: it.course };
+        if (haveKey(e.key) || S.dismissed.includes(e.key) || S.pending.some(p => p.key === e.key)) continue;
+        const g = sortResource(e, subjects(), S.classMap);
+        if (g.sure && g.subject) { addResource(e, g.subject, g.topic, true); filed++; }
+        else { S.pending.push(e); waiting++; }
+      }
+      S.lastSync = Date.now(); save(); render();
+      setStatus(filed || waiting ? `Classroom: ${filed} filed${waiting ? `, ${waiting} to check` : ""}` : "Classroom: nothing new");
+    } catch (err) {
+      if (manual || !/no Classroom script/.test(String(err))) setStatus("Classroom: " + err, true);
+    }
+    syncing = false;
   }
   $("rKind").addEventListener("change", () => $("rMsWrap").hidden = $("rKind").value !== "paper");
   $("resSearch").addEventListener("input", renderResources);
@@ -721,7 +827,7 @@ function whenText(d) {
     if (!/^https?:\/\//i.test(url)) { if (/^[\w-]+(\.[\w-]+)+/.test(url)) url = "https://" + url; else { msg($("rMsg"), "Paste a full link, starting with https://", true); return; } }
     let title = $("rTitle").value.trim();
     if (!title) { try { const u = new URL(url); title = u.hostname.replace(/^www\./, "") + u.pathname.replace(/\/$/, ""); } catch { title = url; } }
-    S.resources.push({ id: uid(), subject: resSubject, topic: $("rTopic").value, kind: $("rKind").value, title: title.slice(0, 140), url,
+    S.resources.push({ id: uid(), key: "u:" + url, subject: resSubject, topic: $("rTopic").value, kind: $("rKind").value, title: title.slice(0, 140), url,
       markscheme: $("rKind").value === "paper" ? $("rMs").value.trim() : "", added: Date.now(), attempts: [] });
     save(); $("rUrl").value = ""; $("rTitle").value = ""; $("rMs").value = ""; msg($("rMsg"), "Added.");
     renderResources(); $("rUrl").focus();
@@ -908,6 +1014,38 @@ function whenText(d) {
     catch (err) { msg($("xMsg"), "Couldn't copy: " + err, true); }
   });
 
+  // ---------- classes ----------
+  function renderClasses() {
+    const names = [...new Set([...S.classes, ...S.resources.map(r => r.course || r.from).filter(Boolean), ...Object.keys(S.classMap)])];
+    const seen = new Set(), rows = [];
+    for (const n of names) {
+      const k = sortNorm(n).trim(); if (!k || seen.has(k)) continue; seen.add(k);
+      const guess = S.classMap[k] ?? sortResource({ title: "", course: n, url: "" }, subjects(), {}).subject ?? "";
+      rows.push(`<div class="classrow"><span>${esc(n)}</span><select data-class="${esc(k)}" aria-label="Subject for ${esc(n)}">
+        <option value="">Not a subject class</option>${subjects().map(s => `<option value="${esc(s.id)}" ${s.id === guess ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
+        <span class="small ${S.classMap[k] !== undefined ? "muted" : "warn"}">${S.classMap[k] !== undefined ? "Set" : "Guess"}</span></div>`);
+    }
+    $("classList").innerHTML = rows.join("") || `<div class="calm">No classes yet. They appear after Ascent checks Classroom, or when you open files from a ManageBac class.</div>`;
+    $("classList").querySelectorAll("[data-class]").forEach(sel => sel.onchange = () => {
+      const k = sel.dataset.class;
+      if (sel.value) S.classMap[k] = sel.value; else S.classMap[k] = "";
+      if (!S.classesConfirmed.includes(k)) S.classesConfirmed.push(k);
+      // move resources from that class that Ascent filed by itself
+      for (const r of S.resources) if (r.auto && sortNorm(r.course || r.from).trim() === k && sel.value) { r.subject = sel.value; }
+      save(); render();
+    });
+  }
+  $("syncBtn").addEventListener("click", () => syncClassroom(true));
+  $("sylBtn").addEventListener("click", () => {
+    let n = 0;
+    for (const sub of S.profile.subjects) { const lib = syllabusFor(sub); if (lib) { sub.topics = lib.topics.map(t => t.name); n++; } }
+    setupDirty = false; save(); render(); msg($("sylMsg"), `Topics set for ${n} subjects.`);
+  });
+  // first run: subjects with no topics get the IB syllabus ones
+  function fillEmptyTopics() {
+    for (const sub of S.profile.subjects) { if (!sub.topics?.length) { const lib = syllabusFor(sub); if (lib) sub.topics = lib.topics.map(t => t.name); } }
+  }
+
   // ---------- helpers ----------
   function msg(el, text, bad) { el.className = "msg " + (bad ? "err" : "ok"); el.textContent = text; clearTimeout(el._t); el._t = setTimeout(() => { el.textContent = ""; }, 6000); }
   function armDelete(b, fn) {
@@ -939,18 +1077,23 @@ function whenText(d) {
     let loaded;
     try { loaded = await invoke("study_load"); } catch (err) { setStatus("Couldn't load your study data: " + err, true); return; }
     const d = loaded.data || {};
-    S = { profile: d.profile || starterProfile(), sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [] };
+    S = { profile: d.profile || starterProfile(), sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [],
+      classMap: d.classMap || {}, classesConfirmed: d.classesConfirmed || [], classes: d.classes || [], pending: d.pending || [], dismissed: d.dismissed || [], lastSync: d.lastSync || 0 };
+    fillEmptyTopics();
     INBOX = loaded.inbox || [];
     if (!loaded.data) { save(); location.hash = location.hash || "#setup"; }
     setStatus(loaded.data ? "Saved on this Mac" : "New lobby. Import your v0 data in Setup.");
     try { CAL = await invoke("calendar_data"); } catch {}
     route(); render();
+    await autoSort();
+    syncClassroom(false);
+    setInterval(() => syncClassroom(false), 30 * 60000);
     // refresh after the tab comes back into view, and when a page is saved with Shift+Cmd+S
     document.addEventListener("visibilitychange", async () => {
       if (document.hidden) return;
-      try { CAL = await invoke("calendar_data"); INBOX = (await invoke("study_load")).inbox || []; render(); } catch {}
+      try { CAL = await invoke("calendar_data"); INBOX = (await invoke("study_load")).inbox || []; await autoSort(); render(); } catch {}
     });
-    listen("study_inbox", async () => { try { INBOX = (await invoke("study_load")).inbox || []; render(); } catch {} });
+    listen("study_inbox", async () => { try { INBOX = (await invoke("study_load")).inbox || []; await autoSort(); render(); } catch {} });
     listen("calendar", async () => { try { CAL = await invoke("calendar_data"); renderLobby(); } catch {} });
   }
   boot();
