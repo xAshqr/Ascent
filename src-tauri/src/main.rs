@@ -32,6 +32,16 @@ const SEARCH: &str = "https://www.google.com/search";
 #[cfg(target_os = "macos")]
 const SAFARI_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 const START_PAGE: &str = "start.html";
+/// Google Docs, Sheets and Slides draw the document text into a canvas sized by
+/// window.devicePixelRatio. Inside an app's web view that can come out too low, so the text
+/// looks blurry while the toolbars stay sharp. Report at least 2 there, so the canvas is
+/// drawn at Retina resolution (on a non-Retina screen it's simply drawn extra-sharp).
+const SHARP_CANVAS_JS: &str = r#"(function () {
+  if (!/(^|\.)docs\.google\.com$/.test(location.hostname)) return;
+  var real = window.devicePixelRatio || 1, want = Math.max(real, 2);
+  if (real >= want) return;
+  try { Object.defineProperty(window, "devicePixelRatio", { get: function () { return want; }, configurable: true }); } catch (e) {}
+})();"#;
 const PANEL_URL: &str = "https://claude.ai/new";
 const MAX_HISTORY: usize = 3000;
 /// Where Ascent's own pages are served from.
@@ -1082,6 +1092,7 @@ fn open_tab_in(
     let new_window_app = app.clone();
     let nav_app = app.clone();
     let builder = WebviewBuilder::new(label(id), target)
+        .initialization_script(SHARP_CANVAS_JS)
         // Phishing, malware and Study-focus check before every page loads
         .on_navigation(move |url| {
             match block_reason(&nav_app, Some(id), url).and_then(|k| blocked_page(url, k)) {
@@ -1647,6 +1658,7 @@ fn show_panel(app: &AppHandle, url: &str) {
             if let Some(window) = app.get_window("main") {
                 let new_window_app = app.clone();
                 let builder = WebviewBuilder::new("panel", WebviewUrl::External(target))
+                    .initialization_script(SHARP_CANVAS_JS)
                     .on_new_window(move |url, _| handle_new_window(&new_window_app, url, None));
                 #[cfg(target_os = "macos")]
                 let builder = builder.user_agent(SAFARI_UA);
