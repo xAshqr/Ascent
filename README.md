@@ -13,6 +13,8 @@ npm run install-app
 
 Builds Ascent.app and copies it to Applications. Run this again after each update.
 
+**Updates:** a few seconds after Ascent starts (and every 6 hours), it checks GitHub for changes newer than the build you're running. If there are, an **Update (N)** button appears in the toolbar; hover it to see what's new. Clicking it runs `git pull && npm run install-app` in the background (log in `update.log` in the data folder), then the button turns into **Restart to update**.
+
 ## Develop
 
 `npm run dev` runs it from Terminal with live reload and log output.

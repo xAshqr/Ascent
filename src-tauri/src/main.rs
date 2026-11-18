@@ -20,6 +20,7 @@ mod sheet;
 mod study;
 mod suggest;
 mod tabs;
+mod updates;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -44,6 +45,7 @@ use layout::*;
 use menu::*;
 use study::*;
 use tabs::*;
+use updates::*;
 const SEARCH: &str = "https://www.google.com/search";
 /// Identify as Safari on Mac so Google Docs and others don't flag an "unsupported browser".
 #[cfg(target_os = "macos")]
@@ -371,6 +373,8 @@ struct AppState {
     study_path: PathBuf,
     /// The last Classroom or ManageBac page opened: (title, url, when)
     school_page: Mutex<Option<(String, String, u64)>>,
+    /// Whether a newer Ascent is on GitHub, and how installing it is going
+    update: Mutex<UpdateState>,
 }
 
 #[derive(Clone, Serialize)]
@@ -695,6 +699,7 @@ fn main() {
                 calendar_path,
                 study_path,
                 school_page: Mutex::new(None),
+                update: Mutex::new(UpdateState::default()),
             });
             let calendar_handle = handle.clone();
             std::thread::spawn(move || calendar_loop(calendar_handle));
@@ -718,6 +723,8 @@ fn main() {
             }
             let protection_handle = handle.clone();
             std::thread::spawn(move || protection_loop(protection_handle));
+            let update_handle = handle.clone();
+            std::thread::spawn(move || update_loop(update_handle));
 
             build_menu(&handle)?;
 
@@ -803,7 +810,8 @@ fn main() {
             study::study_load,
             study::study_save,
             study::study_inbox_remove,
-            study::classroom_resources
+            study::classroom_resources,
+            updates::update_action
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");

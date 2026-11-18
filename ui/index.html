@@ -121,6 +121,11 @@ body.vertical #bar { top: 0; }
 #railzone.narrow { writing-mode: vertical-rl; font-size: 12px; padding: 6px 0; }
 .z.hot, #railzone.hot { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 
+#upd { height: 26px; padding: 0 10px; border-radius: 13px; border: 0; background: var(--accent); color: #fff; font: 600 12px var(--body); cursor: pointer; white-space: nowrap; flex: none; }
+#upd.busy { background: var(--line); color: var(--ink); cursor: default; }
+#upd.busy::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 6px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; vertical-align: -1px; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { #upd.busy::before { animation: none; } }
 #toast { position: fixed; height: 30px; max-width: 46vw; display: flex; align-items: center; padding: 0 10px; background: var(--active); color: var(--ink);
   border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.12); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   opacity: 0; transform: translateX(6px); transition: opacity .18s, transform .18s; pointer-events: none; z-index: 5; }
@@ -148,6 +153,7 @@ body.vertical #bar { top: 0; }
   <button class="icon" id="reload" title="Reload (⌘R)" aria-label="Reload"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   <div class="addrwrap"><input id="addr" type="text" spellcheck="false" autocomplete="off" placeholder="Search Google or type a web address" aria-label="Address and search bar"><span id="hint" aria-live="polite"></span></div>
   <button class="icon" id="star" title="Bookmark (⌘D)" aria-label="Bookmark this page"><svg viewBox="0 0 16 16"><path d="m8 2 1.8 3.7 4 .6-2.9 2.8.7 4L8 11.2 4.4 13.1l.7-4L2.2 6.3l4-.6z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
+  <button id="upd" hidden title="A newer Ascent is ready"></button>
   <button class="icon" id="dl" title="Downloads (⌥⌘L)" aria-label="Downloads"><svg viewBox="0 0 16 16"><path d="M8 2v8m-3.5-3.5L8 10l3.5-3.5M3 13h10" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   <span class="sep"></span>
   <button class="icon" id="vert" title="Vertical tabs (⌥⌘V)" aria-label="Vertical tabs"><svg viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M6 2.5v11" stroke="currentColor" stroke-width="1.4"/></svg></button>
@@ -548,6 +554,27 @@ $("dl").onclick = () => { $("dl").classList.remove("new"); invoke("show_download
 listen("state", e => render(e.payload));
 listen("icon", e => { state.icons = Object.assign({}, state.icons, { [e.payload.host]: e.payload.icon }); render(state); });
 listen("toast", e => toast(e.payload));
+
+// ---- updates: a button in the toolbar when GitHub has a newer Ascent ----
+const upd = $("upd");
+function showUpdate(u) {
+  if (!u || !u.state || u.state === "none") { upd.hidden = true; return; }
+  upd.hidden = false;
+  upd.classList.toggle("busy", u.state === "installing");
+  upd.textContent = { available: `Update (${u.count})`, installing: "Updating…", ready: "Restart to update", failed: "Update failed" }[u.state] || "Update";
+  upd.title = u.state === "available" ? `What's new:\n• ${u.changes.slice(0, 8).join("\n• ")}` : u.message;
+}
+listen("update", e => {
+  const u = e.payload; showUpdate(u);
+  if (u.state === "available") toast(`${u.count} update${u.count === 1 ? "" : "s"} ready: ${u.changes[0]}. Click Update in the toolbar.`);
+  else if (u.state === "ready" || u.state === "failed") toast(u.message);
+});
+upd.onclick = () => {
+  const label = upd.textContent;
+  if (label.startsWith("Update (") || label === "Update failed") invoke("update_action", { action: "install" });
+  else if (label === "Restart to update") invoke("update_action", { action: "restart" });
+};
+invoke("update_action", { action: "state" }).catch(() => {});
 listen("focus-address", () => { addr.focus(); addr.select(); });
 invoke("get_state").then(render);
 </script>
