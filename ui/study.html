@@ -148,6 +148,13 @@
   <!-- DECKS -->
   <section class="view" id="v-decks">
     <div class="stack">
+      <details class="panel" id="impCards">
+        <summary style="cursor:pointer;font-weight:600">Import many cards at once</summary>
+        <p class="small muted">One card per line: <code>front | back</code>, with an optional topic: <code>front | back | topic</code>. Anki and Quizlet exports (tab between front and back) work too.</p>
+        <div class="grid2"><label class="f">Subject<select id="iSub"></select></label></div>
+        <textarea id="iText" style="margin-top:10px;min-height:160px" placeholder="la gare | the train station | Expériences"></textarea>
+        <div class="row" style="margin-top:8px"><button class="btn" type="button" id="iBtn">Import cards</button><span class="msg" id="iMsg"></span></div>
+      </details>
       <form class="panel" id="cardForm" style="display:grid;gap:12px">
         <h2 style="margin:0" id="cfTitle">New card</h2>
         <div class="grid2">

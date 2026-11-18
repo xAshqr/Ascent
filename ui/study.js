@@ -46,7 +46,7 @@
   }
 
   function render() {
-    for (const id of ["qSub", "cSub"]) fillSubjects($(id), false);
+    for (const id of ["qSub", "cSub", "iSub"]) fillSubjects($(id), false);
     fillSubjects($("lSub"), false, true);
     for (const id of ["rvSub", "dSub"]) fillSubjects($(id), true);
     if (!resSubject || !subjects().some(s => s.id === resSubject)) resSubject = subjects()[0]?.id || null;
@@ -487,6 +487,27 @@
   });
   function stopEdit() { editing = null; $("cfTitle").textContent = "New card"; $("cSave").textContent = "Add card"; $("cCancel").hidden = true; $("cFront").value = ""; $("cBack").value = ""; }
   $("cCancel").addEventListener("click", stopEdit);
+  // Paste many cards: "front | back | topic" or tab-separated (Anki, Quizlet exports)
+  $("iBtn").addEventListener("click", () => {
+    const subject = $("iSub").value, sub = subjects().find(s => s.id === subject);
+    const topics = sub ? topicsFor(sub).map(t => t.name) : [];
+    let added = 0, skipped = 0;
+    for (const raw of $("iText").value.split("\n")) {
+      const line = raw.trim();
+      if (!line || line.startsWith("#")) continue;
+      const parts = (line.includes("\t") ? line.split("\t") : line.split("|")).map(x => x.trim());
+      const [front, back, topic = ""] = parts;
+      if (!front || !back) { skipped++; continue; }
+      if (S.cards.some(c => c.subject === subject && c.front === front)) { skipped++; continue; }
+      const t = topics.find(n => n.toLowerCase() === topic.toLowerCase()) || "";
+      S.cards.push({ id: uid(), subject, topic: t, front, back, state: "new", due: Date.now(), reps: 0, lapses: 0, flagged: false, created: Date.now() + added });
+      added++;
+    }
+    if (!added) { msg($("iMsg"), skipped ? `Nothing new: ${skipped} line${skipped === 1 ? " was" : "s were"} already there or missing a back.` : "Paste some cards first.", true); return; }
+    save(); $("iText").value = ""; renderDeck(); renderReviewCount(); renderLobby();
+    msg($("iMsg"), `Imported ${added} card${added === 1 ? "" : "s"}${skipped ? `, skipped ${skipped}` : ""}. They're in Review as new cards.`);
+  });
+
   function renderDeck() {
     const f = $("dSub").value, now = Date.now();
     const list = S.cards.filter(c => !f || c.subject === f).sort((a, b) => (b.flagged - a.flagged) || (a.due - b.due));
