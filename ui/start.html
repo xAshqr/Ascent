@@ -58,6 +58,9 @@ footer a { color: var(--muted); }
 .pblock.cards::before { background: var(--good); }
 .pblock .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .pblock b { font-size: 16px; }
+.pblock .need { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 6px; margin-right: auto; margin-left: 8px; }
+.pblock .need.required { background: var(--accent); color: #fff; }
+.pblock .need.recommended { border: 1px solid var(--line); color: var(--muted); }
 .pblock .min { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .pblock .why { font-size: 13px; color: var(--accent); }
 .pblock .focus { font-size: 14px; color: var(--ink); }
@@ -217,7 +220,7 @@ function drawPlan() {
     <div class="why" style="color:var(--good)">${p.cards.due} due today</div><div class="focus">Warm up first: quick recall gets you going.</div>
     <div class="acts"><a href="study.html#review">Start review</a>${tick("cards", p.cards.done)}</div></div>` : "";
   document.getElementById("plan").innerHTML = cards + p.blocks.map(b => `<div class="pblock ${b.done ? "done" : ""}">
-    <div class="top"><b>${esc(b.name)}</b><span class="min">${b.minutes} min</span></div>
+    <div class="top"><b>${esc(b.name)}</b>${b.need ? `<span class="need ${b.need}">${b.need === "required" ? "Required" : "Recommended"}</span>` : ""}<span class="min">${b.minutes} min</span></div>
     <div class="why">${esc(b.reasons.join(", ") || "keeps it fresh")}</div>
     <div class="focus">${esc(b.focus)}</div>
     <div class="acts">${b.resource ? `<a href="${esc(b.resource.url)}">Open paper</a>` : `<a href="study.html#resources">Resources</a>`}${tick(b.subject, b.done)}</div></div>`).join("") +

@@ -100,7 +100,18 @@ if (typeof module !== "undefined") module.exports = { DAY, localDateKey, weekSta
 //  - interleaving: a set number of different subjects a day, not the same pair two days running
 //  - retrieval practice: each block suggests questions or a past paper, not re-reading
 //  - a short flashcard warm-up with whatever spaced repetition says is due
-const TEST_WORDS = /\b(test|quiz|exam|mock|assessment|unit test|ia deadline)\b/i;
+const TEST_WORDS = /\b(test|quiz|exam|mock|assessment|unit test|ia deadline|summative|formative)\b/i;
+// Summative counts towards your grade: studying is required. Formative is a practice check:
+// recommended. Says so in the title or ManageBac's description; otherwise exams, mocks and unit
+// tests count as summative and quizzes as formative.
+function testKind(e) {
+  const t = (e.title || "") + " " + (e.description || "");
+  if (/\bformative\b/i.test(t)) return "formative";
+  if (/\bsummative\b/i.test(t)) return "summative";
+  if (/\b(exam|mock|unit test|end of unit|final test|ia deadline)\b/i.test(t)) return "summative";
+  if (/\b(quiz|check|practice|kahoot|exit ticket|pop quiz)\b/i.test(t)) return "formative";
+  return "summative"; // a plain "test": safer to treat it as one that counts
+}
 
 function lastStudied(S, sub) {
   let last = 0;
@@ -126,14 +137,20 @@ function planDay(S, cal, now, opts = {}) {
   const yest = S.activity.studied?.[yesterday] || {};
   const tests = (cal?.events || []).map(e => ({ e, at: dueOf(e).at.getTime() }))
     .filter(x => x.at > now - 3600e3 && x.at - now < 15 * DAY && (TEST_WORDS.test(x.e.title) || (x.e.uid || "").startsWith("sheet:") && /quiz|test|exam/i.test(x.e.title)))
-    .map(x => ({ ...x, subject: eventSubject(x.e, subjects), days: Math.max(0, Math.round((dayStartLocal(x.at) - dayStartLocal(now)) / DAY)) }));
+    .map(x => ({ ...x, kind: testKind(x.e), subject: eventSubject(x.e, subjects), days: Math.max(0, Math.round((dayStartLocal(x.at) - dayStartLocal(now)) / DAY)) }));
   const due = dueCards(S.cards, now, null, S);
 
   const scored = subjects.map(sub => {
     const reasons = [], r = subjectRank(sub, S.sessions, now), ts = topicStatus(sub, S.sessions, now);
     let score = 0;
-    const test = tests.filter(t => t.subject === sub.id).sort((a, b) => a.at - b.at)[0];
-    if (test) { score += 60 * (1 - test.days / 15) + (test.days <= 2 ? 30 : 0); reasons.push(test.days === 0 ? "test today" : test.days === 1 ? "test tomorrow" : `test in ${test.days} days`); }
+    // the test that matters most: summative before formative, then the soonest
+    const test = tests.filter(t => t.subject === sub.id).sort((a, b) => (a.kind === "summative" ? 0 : 1) - (b.kind === "summative" ? 0 : 1) || a.at - b.at)[0];
+    if (test) {
+      const when = test.days === 0 ? "today" : test.days === 1 ? "tomorrow" : `in ${test.days} days`;
+      if (test.kind === "summative") score += 60 * (1 - test.days / 15) + (test.days <= 2 ? 30 : 0) + (test.days <= 7 ? 40 : 0);
+      else score += 30 * (1 - test.days / 15) + (test.days <= 1 ? 15 : 0);
+      reasons.push(`${test.kind} test ${when}`);
+    }
     const last = lastStudied(S, sub), gap = last ? Math.floor((now - last) / DAY) : null;
     if (gap === null) { score += 35; reasons.push("not studied yet"); }
     else { score += Math.min(10, gap) * 4; if (gap >= 3) reasons.push(`not studied for ${gap} days`); }
@@ -159,10 +176,11 @@ function planDay(S, cal, now, opts = {}) {
     else if (p.rank.placement) focus = paper ? `Ranked session: ${paper.title}` : "A ranked past paper to set your peak";
     else if (fresh) focus = `Practice questions on ${fresh}`;
     else focus = paper ? `Past paper: ${paper.title}` : "Mixed practice questions, then check against the mark scheme";
-    return { subject: p.sub.id, name: p.sub.name, minutes: each, focus, reasons: p.reasons.slice(0, 2), resource: paper || null, done: !!(S.activity.studied?.[today] || {})[p.sub.id] };
+    const need = p.test && p.test.kind === "summative" ? "required" : p.test ? "recommended" : "";
+    return { subject: p.sub.id, name: p.sub.name, minutes: each, focus, need, reasons: p.reasons.slice(0, 2), resource: paper || null, done: !!(S.activity.studied?.[today] || {})[p.sub.id] };
   });
   return { minutes: cardMin + each * blocks.length, cards: { due: due.length, minutes: cardMin, done: !!(S.activity.studied?.[today] || {}).cards }, blocks };
 }
 function dayStartLocal(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
 
-if (typeof module !== "undefined") Object.assign(module.exports, { planDay, lastStudied });
+if (typeof module !== "undefined") Object.assign(module.exports, { planDay, lastStudied, testKind });

@@ -102,3 +102,22 @@ test("plan: yesterday's subjects rotate out unless a test is close (interleaving
   const p = L.planDay(S, { events: [] }, NOW);
   assert.ok(p.blocks.some(b => b.subject === "french"));
 });
+
+test("summative or formative: from the wording", () => {
+  assert.strictEqual(L.testKind({ title: "Physics: Unit test kinematics" }), "summative");
+  assert.strictEqual(L.testKind({ title: "Vocab quiz" }), "formative");
+  assert.strictEqual(L.testKind({ title: "Test 3", description: "Formative assessment" }), "formative");
+  assert.strictEqual(L.testKind({ title: "Quiz (summative)" }), "summative");
+});
+
+test("plan: a summative test is required and beats a formative one sooner", () => {
+  const S = planState();
+  const cal = { events: [
+    { uid: "f", title: "French ab initio: vocab quiz", utc_ms: NOW + 1 * DAY },
+    { uid: "s", title: "Math AI: Summative test calculus", utc_ms: NOW + 4 * DAY }] };
+  const p = L.planDay(S, cal, NOW);
+  assert.strictEqual(p.blocks[0].subject, "math");
+  assert.strictEqual(p.blocks[0].need, "required");
+  const fr = p.blocks.find(b => b.subject === "french");
+  assert.ok(fr && fr.need === "recommended", JSON.stringify(p.blocks.map(b => [b.subject, b.need])));
+});
