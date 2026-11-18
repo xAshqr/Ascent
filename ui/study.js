@@ -358,21 +358,36 @@
     nextAt = soon ? soon.due : 0;
     drawCard();
   }
+  // The card is two faces on a 3D flipper: the question, and the question with its answer.
+  // Click it or press space to flip. A new card starts face up without animating.
+  let shownId = null;
   function drawCard() {
     const has = !!current;
     $("rate").hidden = !(has && revealed); $("showBtn").hidden = !has || revealed; $("flagBtn").hidden = !has; $("undoBtn").hidden = !undo;
     if (!has) {
+      shownId = null;
       const wait = nextAt ? ` The next learning card is back in ${fmtIvl(nextAt - Date.now())}.` : "";
-      $("flash").innerHTML = `<div><div class="front">All caught up.</div><p class="muted">${newLeft(S, Date.now()) <= 0 ? "That's today's new cards done." : "Add cards below or in Decks."}${wait}</p></div>`;
+      $("flash").innerHTML = `<div class="face only"><div><div class="front">All caught up.</div><p class="muted">${newLeft(S, Date.now()) <= 0 ? "That's today's new cards done." : "Add cards below or in Decks."}${wait}</p></div></div>`;
       clearTimeout(drawCard.t); if (nextAt) drawCard.t = setTimeout(startReview, Math.max(1000, nextAt - Date.now()));
       return;
     }
     if (revealed) { const p = preview(current, Date.now(), retention()); for (const k in p) $("rate").querySelector(`[data-l="${k}"]`).textContent = p[k].label; }
-    const tag = current.state === "new" ? "New" : current.state === "review" ? "" : "Learning";
-    $("flash").innerHTML = `<div><div class="where">${esc(subName(current.subject))}${current.topic ? ", " + esc(current.topic) : ""}${tag ? ` <span class="tag">${tag}</span>` : ""}</div>
-      <div class="front" style="margin-top:12px">${esc(current.front)}</div>${revealed ? `<div class="back">${esc(current.back)}</div>` : ""}</div>`;
+    if (shownId !== current.id + ":" + (current.reps || 0)) {
+      shownId = current.id + ":" + (current.reps || 0);
+      const tag = current.state === "new" ? "New" : current.state === "review" ? "" : "Learning";
+      const where = `<div class="where">${esc(subName(current.subject))}${current.topic ? ", " + esc(current.topic) : ""}${tag ? ` <span class="tag">${tag}</span>` : ""}</div>`;
+      const q = `<div class="front" style="margin-top:12px">${esc(current.front)}</div>`;
+      $("flash").innerHTML = `<div class="flipper instant" role="button" tabindex="-1" aria-label="Flip card">
+        <div class="face"><div>${where}${q}<p class="hint">Click or press space to flip</p></div></div>
+        <div class="face back-face"><div>${where}${q}<div class="back">${esc(current.back)}</div></div></div></div>`;
+    }
+    const f = $("flash").querySelector(".flipper");
+    f.classList.toggle("flipped", revealed);
+    requestAnimationFrame(() => f.classList.remove("instant"));
   }
-  $("showBtn").addEventListener("click", () => { revealed = true; drawCard(); $("rate").querySelector('[data-r="good"]').focus(); });
+  function reveal() { if (!current || revealed) return; revealed = true; drawCard(); }
+  $("flash").addEventListener("click", reveal);
+  $("showBtn").addEventListener("click", reveal);
   $("rate").addEventListener("click", e => {
     const b = e.target.closest("[data-r]"); if (!b || !current) return;
     const now = Date.now(), g = RATINGS[b.dataset.r], c = current;
@@ -395,13 +410,21 @@
     current = c; revealed = true; undo = null; save(); drawCard(); renderReviewCount(); renderLobby();
   });
   $("flagBtn").addEventListener("click", () => { if (!current) return; current.flagged = true; current = null; save(); startReview(); renderDeck(); });
+  // In Review, space and 1-4 always mean the card: space flips it, then (like Anki) means Good.
+  // They never "press" whatever button you clicked last.
+  const ownKey = e => $("v-review").classList.contains("on") && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && !e.metaKey && !e.ctrlKey;
   document.addEventListener("keydown", e => {
-    if (!$("v-review").classList.contains("on") || /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) || e.metaKey) return;
-    if (e.key === " " && !revealed && current) { e.preventDefault(); $("showBtn").click(); }
-    if (e.key === "z" && undo) $("undoBtn").click();
+    if (!ownKey(e)) return;
     const map = { "1": "again", "2": "hard", "3": "good", "4": "easy" };
-    if (revealed && map[e.key]) { e.preventDefault(); $("rate").querySelector(`[data-r="${map[e.key]}"]`).click(); }
-  });
+    if (e.key === " " || e.key === "Enter") {
+      e.preventDefault();
+      if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+      if (e.repeat) return;
+      if (!revealed) reveal(); else if (current) $("rate").querySelector('[data-r="good"]').click();
+    } else if (e.key === "z" && undo) $("undoBtn").click();
+    else if (revealed && map[e.key]) { e.preventDefault(); $("rate").querySelector(`[data-r="${map[e.key]}"]`).click(); }
+  }, true);
+  document.addEventListener("keyup", e => { if (ownKey(e) && (e.key === " " || e.key === "Enter")) e.preventDefault(); }, true);
   function addCard(c, el) {
     if (!c.front || !c.back) return;
     S.cards.push({ id: uid(), ...c, state: "new", due: Date.now(), reps: 0, lapses: 0, flagged: false, created: Date.now() });
