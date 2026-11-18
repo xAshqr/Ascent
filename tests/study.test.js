@@ -65,3 +65,40 @@ test("weekly progress counts ranked sessions since Monday", () => {
   assert.strictEqual(w.rankedDone, 1);
   assert.strictEqual(w.reviewDays, 1);
 });
+
+// ---------- today's plan ----------
+const { sortResource } = require("../ui/syllabus.js");
+const planState = (extra = {}) => ({
+  profile: { subjects: [sub("math", { name: "Math AI" }), sub("physics", { name: "Physics" }), sub("french", { name: "French ab initio" }), sub("tok", { name: "TOK", core: true })], target: { ranked: 3, reviewDays: 5 } },
+  sessions: [], cards: [], activity: { reviews: {}, studied: {} }, resources: [], revlog: [], ...extra
+});
+
+test("plan: 90 minutes, two subjects, flashcards first when cards are due", () => {
+  const S = planState({ cards: Array.from({ length: 30 }, (_, i) => ({ id: "c" + i, subject: "french", state: "new", created: i })) });
+  const p = L.planDay(S, { events: [] }, NOW);
+  assert.strictEqual(p.blocks.length, 2);
+  assert.ok(p.cards.minutes >= 10 && p.cards.minutes <= 20);
+  assert.ok(Math.abs(p.minutes - 90) <= 10, "total " + p.minutes);
+  assert.ok(!p.blocks.some(b => b.subject === "tok"), "core sections aren't planned");
+});
+
+test("plan: a test in two days puts that subject first", () => {
+  const S = planState();
+  const cal = { events: [{ uid: "t", title: "Physics HL: Unit test kinematics", utc_ms: NOW + 2 * DAY }] };
+  const p = L.planDay(S, cal, NOW);
+  assert.strictEqual(p.blocks[0].subject, "physics");
+  assert.match(p.blocks[0].reasons.join(" "), /test in 2 days/);
+});
+
+test("plan: subjects you haven't touched for longest come up (spacing)", () => {
+  const S = planState({ sessions: [ses("math", 70, 1), ses("math", 70, 2), ses("physics", 70, 1), ses("physics", 70, 2), ses("french", 70, 9), ses("french", 70, 10)] });
+  const p = L.planDay(S, { events: [] }, NOW, { subjects: 1 });
+  assert.strictEqual(p.blocks[0].subject, "french");
+});
+
+test("plan: yesterday's subjects rotate out unless a test is close (interleaving)", () => {
+  const studied = { [L.localDateKey(NOW - DAY)]: { math: 40, physics: 40 } };
+  const S = planState({ activity: { reviews: {}, studied }, sessions: ["math", "physics", "french"].flatMap(s => [ses(s, 70, 1), ses(s, 70, 2)]) });
+  const p = L.planDay(S, { events: [] }, NOW);
+  assert.ok(p.blocks.some(b => b.subject === "french"));
+});

@@ -52,6 +52,21 @@ footer a { color: var(--muted); }
 .shield.on i { background: var(--good); }
 @media (max-width: 520px) { .time { font-size: 56px; } .date { text-align: left; } }
 /* ---- this week: deadlines from all calendar feeds ---- */
+.plan { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.pblock { display: grid; grid-template-rows: auto auto 1fr auto; gap: 6px; padding: 14px 16px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); position: relative; }
+.pblock::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 3px; border-radius: 3px; background: var(--accent); }
+.pblock.cards::before { background: var(--good); }
+.pblock .top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.pblock b { font-size: 16px; }
+.pblock .min { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; white-space: nowrap; }
+.pblock .why { font-size: 13px; color: var(--accent); }
+.pblock .focus { font-size: 14px; color: var(--ink); }
+.pblock .acts { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+.pblock .acts a { font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.pblock .acts label { margin-left: auto; font-size: 13px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.pblock.done { opacity: .55; }
+.pblock.done b { text-decoration: line-through; }
+.plannote { font-size: 13px; color: var(--muted); margin-top: 8px; }
 .week-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .week-head h2 { margin: 0; }
 .week-head .range { font-weight: 600; font-size: 15px; }
@@ -96,6 +111,11 @@ footer a { color: var(--muted); }
   <div class="wsline"><b id="wsName">Study</b> workspace · <span id="wsNote"></span> <span class="keys">⌥⌘1 Study · ⌥⌘2 Life</span>
   </div>
 
+  <section id="planSection" hidden>
+    <div class="week-head"><h2>Today's plan</h2><span class="range" id="planTotal"></span><span class="spacer"></span><a class="manage" href="study.html#setup">Change</a></div>
+    <div class="plan" id="plan"></div>
+  </section>
+
   <section id="weekSection">
     <div class="week-head">
       <h2>This week</h2>
@@ -123,6 +143,9 @@ footer a { color: var(--muted); }
     <a href="tests.html">Phase 1 tests</a>
   </footer>
 </main>
+<script src="syllabus.js"></script>
+<script src="fsrs.js"></script>
+<script src="study-logic.js"></script>
 <script>
 const { invoke } = window.__TAURI__.core;
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -173,18 +196,54 @@ async function load() {
 load();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { load(); loadWeek(); } });
 
+// ---- today's plan: what to study, from tests, spacing, ranks and due flashcards ----
+let STUDY = null;
+async function loadPlan() {
+  try {
+    const d = (await invoke("study_load")).data;
+    if (!d || !d.profile) { document.getElementById("planSection").hidden = true; return; }
+    STUDY = { profile: d.profile, sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [], raw: d };
+    if (!CAL) { try { CAL = await invoke("calendar_data"); } catch {} }
+    drawPlan();
+  } catch { document.getElementById("planSection").hidden = true; }
+}
+function drawPlan() {
+  const p = planDay(STUDY, CAL, Date.now());
+  const sec = document.getElementById("planSection"); sec.hidden = false;
+  const left = (p.cards.done ? 0 : p.cards.minutes) + p.blocks.filter(b => !b.done).reduce((n, b) => n + b.minutes, 0);
+  document.getElementById("planTotal").textContent = left ? `${p.minutes} minutes, ${left} to go` : `${p.minutes} minutes, all done`;
+  const tick = (key, done) => `<label><input type="checkbox" data-done="${esc(key)}" ${done ? "checked" : ""}> Done</label>`;
+  const cards = p.cards.minutes ? `<div class="pblock cards ${p.cards.done ? "done" : ""}"><div class="top"><b>Flashcards</b><span class="min">${p.cards.minutes} min</span></div>
+    <div class="why" style="color:var(--good)">${p.cards.due} due today</div><div class="focus">Warm up first: quick recall gets you going.</div>
+    <div class="acts"><a href="study.html#review">Start review</a>${tick("cards", p.cards.done)}</div></div>` : "";
+  document.getElementById("plan").innerHTML = cards + p.blocks.map(b => `<div class="pblock ${b.done ? "done" : ""}">
+    <div class="top"><b>${esc(b.name)}</b><span class="min">${b.minutes} min</span></div>
+    <div class="why">${esc(b.reasons.join(", ") || "keeps it fresh")}</div>
+    <div class="focus">${esc(b.focus)}</div>
+    <div class="acts">${b.resource ? `<a href="${esc(b.resource.url)}">Open paper</a>` : `<a href="study.html#resources">Resources</a>`}${tick(b.subject, b.done)}</div></div>`).join("") +
+    (p.blocks.length > 1 ? `` : "");
+  document.querySelectorAll("[data-done]").forEach(cb => cb.onchange = () => markStudied(cb.dataset.done, cb.checked, cb.dataset.done === "cards" ? p.cards.minutes : (p.blocks.find(b => b.subject === cb.dataset.done) || {}).minutes));
+}
+async function markStudied(key, on, minutes) {
+  // re-read first so nothing the Study lobby saved in the meantime is lost
+  const fresh = (await invoke("study_load")).data || STUDY.raw;
+  const day = localDateKey(Date.now());
+  fresh.activity = fresh.activity || { reviews: {} };
+  fresh.activity.studied = fresh.activity.studied || {};
+  const today = fresh.activity.studied[day] = fresh.activity.studied[day] || {};
+  if (on) today[key] = minutes || 1; else delete today[key];
+  await invoke("study_save", { data: fresh });
+  await loadPlan();
+}
+loadPlan();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadPlan(); });
+
 // ---- this week: deadlines from ManageBac, Classroom and other feeds ----
 let CAL = null, weekOffset = 0;
-const DAY = 86400000;
+// DAY and dueOf come from study-logic.js
 const pad = n => String(n).padStart(2, "0");
 const dayKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 function mondayOf(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x; }
-// the moment an item is due, in your time zone
-function dueOf(e) {
-  if (e.utc_ms != null) return { at: new Date(e.utc_ms), allDay: false };
-  if (e.local) { const [d, t] = e.local.split("T"), [y, m, dd] = d.split("-").map(Number), [h, mi] = t.split(":").map(Number); return { at: new Date(y, m - 1, dd, h, mi), allDay: false }; }
-  const [y, m, dd] = e.date.split("-").map(Number); return { at: new Date(y, m - 1, dd, 23, 59), allDay: true };
-}
 async function loadWeek() {
   try { CAL = await invoke("calendar_data"); } catch { return; }
   drawWeek();

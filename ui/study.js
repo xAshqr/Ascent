@@ -21,6 +21,7 @@
         await invoke("study_save", { data: { version: 3, profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources,
           revlog: S.revlog, classMap: S.classMap, classesConfirmed: S.classesConfirmed, classes: S.classes, pending: S.pending, dismissed: S.dismissed, lastSync: S.lastSync } });
         setStatus("Saved on this Mac");
+        saveTimer = null;
       } catch (err) { setStatus("Couldn't save: " + err, true); }
     }, 250);
   }
@@ -555,6 +556,7 @@
     const p = S.profile;
     $("sRet").innerHTML = [0.8, 0.85, 0.9, 0.93, 0.95, 0.97].map(r => `<option value="${r}">${Math.round(r * 100)}%</option>`).join("");
     $("sRet").value = String(p.srs?.retention ?? 0.9); $("sNew").value = p.srs?.newPerDay ?? 20;
+    $("sPm").value = p.plan?.minutes ?? 90; $("sPs").value = p.plan?.subjects ?? 2;
     $("sR").value = p.target?.ranked ?? 3; $("sD").value = p.target?.reviewDays ?? 5; $("sPlan").value = p.weekendPlan || "";
     for (const [id, v] of [["sTok", p.core?.tok], ["sEe", p.core?.ee]]) { $(id).innerHTML = GRADES.map(g => `<option value="${g}">${g || "Not set"}</option>`).join(""); $(id).value = v || ""; }
     const tiers = p.tiers || DEFAULT_TIERS;
@@ -578,6 +580,7 @@
     S.profile = { ...p, subjects: subs, tiers, weekendPlan: $("sPlan").value.trim(),
       target: { ranked: Math.max(0, parseInt($("sR").value) || 0), reviewDays: Math.min(7, Math.max(0, parseInt($("sD").value) || 0)) },
       core: { tok: $("sTok").value, ee: $("sEe").value },
+      plan: { minutes: Math.max(15, parseInt($("sPm").value) || 90), subjects: Math.min(4, Math.max(1, parseInt($("sPs").value) || 2)) },
       srs: { retention: Number($("sRet").value) || 0.9, newPerDay: Math.max(0, parseInt($("sNew").value) || 0) } };
     setupDirty = false; save(); msg($("sMsg"), "Saved."); render();
   });
@@ -687,7 +690,14 @@
     // refresh after the tab comes back into view, and when a page is saved with Shift+Cmd+S
     document.addEventListener("visibilitychange", async () => {
       if (document.hidden) return;
-      try { CAL = await invoke("calendar_data"); INBOX = (await invoke("study_load")).inbox || []; await autoSort(); render(); } catch {}
+      try {
+        CAL = await invoke("calendar_data");
+        const loaded = await invoke("study_load");
+        INBOX = loaded.inbox || [];
+        // pick up changes saved elsewhere (ticks on the home page's plan) unless a save is pending here
+        if (!saveTimer && loaded.data && loaded.data.activity) S.activity = loaded.data.activity;
+        await autoSort(); render();
+      } catch {}
     });
     listen("study_inbox", async () => { try { INBOX = (await invoke("study_load")).inbox || []; await autoSort(); render(); } catch {} });
     listen("calendar", async () => { try { CAL = await invoke("calendar_data"); renderLobby(); } catch {} });

@@ -1,6 +1,6 @@
 // Study lobby rules that don't touch the page: ranks, the projected total, weekly progress,
 // today's tasks. Loaded by study.html; tested by tests/study.test.js.
-if (typeof module !== "undefined") { var { reviewQueue, dayStart } = require("./fsrs.js"); }
+if (typeof module !== "undefined") { var { reviewQueue, dayStart } = require("./fsrs.js"); var { sortResource } = require("./syllabus.js"); }
 // ---- Pure logic (same rules as v0): ranks, scheduling, weekly target ----
 const DAY = 86400000;
 function localDateKey(ms) { const d = new Date(ms); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
@@ -92,3 +92,77 @@ function whenText(d) {
 }
 
 if (typeof module !== "undefined") module.exports = { DAY, localDateKey, weekStart, pct, gradeFromPct, subjectRank, topicStatus, corePoints, projectedTotal, weekProgress, dueOf, lobbyTasks, whenText, newLeft, dueCards };
+
+// ---------- today's plan ----------
+// Picks what to study today, using what learning research supports:
+//  - upcoming tests come first, more strongly the closer they are
+//  - spacing: subjects you haven't touched for a while move up
+//  - interleaving: a set number of different subjects a day, not the same pair two days running
+//  - retrieval practice: each block suggests questions or a past paper, not re-reading
+//  - a short flashcard warm-up with whatever spaced repetition says is due
+const TEST_WORDS = /\b(test|quiz|exam|mock|assessment|unit test|ia deadline)\b/i;
+
+function lastStudied(S, sub) {
+  let last = 0;
+  for (const s of S.sessions) if (s.subject === sub.id && s.at > last) last = s.at;
+  const cardSub = {}; for (const c of S.cards) cardSub[c.id] = c.subject;
+  for (const l of S.revlog || []) if (cardSub[l.c] === sub.id && l.at > last) last = l.at;
+  for (const [day, subs] of Object.entries(S.activity.studied || {})) {
+    if (subs[sub.id]) { const [y, m, d] = day.split("-").map(Number); last = Math.max(last, new Date(y, m - 1, d, 18).getTime()); }
+  }
+  return last;
+}
+
+// Which of your subjects a calendar item is about ("Physics HL: Unit test" -> physics)
+function eventSubject(e, subjects) {
+  if (typeof sortResource !== "function") return null;
+  return sortResource({ title: e.title, from: "", url: e.url || "" }, subjects, {}).subject;
+}
+
+function planDay(S, cal, now, opts = {}) {
+  const minutes = opts.minutes ?? S.profile.plan?.minutes ?? 90, count = opts.subjects ?? S.profile.plan?.subjects ?? 2;
+  const subjects = S.profile.subjects.filter(s => !s.core);
+  const today = localDateKey(now), yesterday = localDateKey(now - DAY);
+  const yest = S.activity.studied?.[yesterday] || {};
+  const tests = (cal?.events || []).map(e => ({ e, at: dueOf(e).at.getTime() }))
+    .filter(x => x.at > now - 3600e3 && x.at - now < 15 * DAY && (TEST_WORDS.test(x.e.title) || (x.e.uid || "").startsWith("sheet:") && /quiz|test|exam/i.test(x.e.title)))
+    .map(x => ({ ...x, subject: eventSubject(x.e, subjects), days: Math.max(0, Math.round((dayStartLocal(x.at) - dayStartLocal(now)) / DAY)) }));
+  const due = dueCards(S.cards, now, null, S);
+
+  const scored = subjects.map(sub => {
+    const reasons = [], r = subjectRank(sub, S.sessions, now), ts = topicStatus(sub, S.sessions, now);
+    let score = 0;
+    const test = tests.filter(t => t.subject === sub.id).sort((a, b) => a.at - b.at)[0];
+    if (test) { score += 60 * (1 - test.days / 15) + (test.days <= 2 ? 30 : 0); reasons.push(test.days === 0 ? "test today" : test.days === 1 ? "test tomorrow" : `test in ${test.days} days`); }
+    const last = lastStudied(S, sub), gap = last ? Math.floor((now - last) / DAY) : null;
+    if (gap === null) { score += 35; reasons.push("not studied yet"); }
+    else { score += Math.min(10, gap) * 4; if (gap >= 3) reasons.push(`not studied for ${gap} days`); }
+    if (r.placement) { score += 12; }
+    else { score += (7 - r.grade) * 5; if (r.grade <= 4) reasons.push(`your lowest peaks (${r.grade})`); }
+    const stale = Object.keys(ts).filter(k => ts[k].state === "stale");
+    score += Math.min(3, stale.length) * 4;
+    const cards = due.filter(c => c.subject === sub.id).length;
+    score += Math.min(10, cards / 3);
+    if (yest[sub.id] && !(test && test.days <= 3)) score -= 15; // interleave: rotate subjects day to day
+    return { sub, score, reasons, test, stale, rank: r, ts };
+  }).sort((a, b) => b.score - a.score);
+
+  const cardMin = due.length ? Math.min(20, Math.max(10, Math.ceil(due.length * 0.5 / 5) * 5)) : 0;
+  const picks = scored.slice(0, Math.max(1, count));
+  const each = Math.max(15, Math.round((minutes - cardMin) / picks.length / 5) * 5);
+  const blocks = picks.map(p => {
+    const paper = S.resources.find(x => x.subject === p.sub.id && x.kind === "paper" && !(x.attempts || []).length);
+    const fresh = Object.keys(p.ts).find(k => p.ts[k].state === "new");
+    let focus;
+    if (p.test) focus = `Prepare for "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}": practice questions on its topics${paper ? `, or ${paper.title}` : ""}`;
+    else if (p.stale.length) focus = `Re-check ${p.stale[0]} with practice questions`;
+    else if (p.rank.placement) focus = paper ? `Ranked session: ${paper.title}` : "A ranked past paper to set your peak";
+    else if (fresh) focus = `Practice questions on ${fresh}`;
+    else focus = paper ? `Past paper: ${paper.title}` : "Mixed practice questions, then check against the mark scheme";
+    return { subject: p.sub.id, name: p.sub.name, minutes: each, focus, reasons: p.reasons.slice(0, 2), resource: paper || null, done: !!(S.activity.studied?.[today] || {})[p.sub.id] };
+  });
+  return { minutes: cardMin + each * blocks.length, cards: { due: due.length, minutes: cardMin, done: !!(S.activity.studied?.[today] || {}).cards }, blocks };
+}
+function dayStartLocal(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
+
+if (typeof module !== "undefined") Object.assign(module.exports, { planDay, lastStudied });
