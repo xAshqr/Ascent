@@ -121,3 +121,16 @@ test("plan: a summative test is required and beats a formative one sooner", () =
   const fr = p.blocks.find(b => b.subject === "french");
   assert.ok(fr && fr.need === "recommended", JSON.stringify(p.blocks.map(b => [b.subject, b.need])));
 });
+
+test("in Math, quizzes are summative; elsewhere formative", () => {
+  assert.strictEqual(L.testKind({ title: "Calculus quiz" }, "math"), "summative");
+  assert.strictEqual(L.testKind({ title: "Vocab quiz" }, "french"), "formative");
+  assert.strictEqual(L.testKind({ title: "Calculus quiz (formative)" }, "math"), "formative");
+});
+
+test("calendar items open their task", () => {
+  assert.strictEqual(L.eventLink({ url: "https://ecolint.managebac.com/student/tasks/1" }, {}), "https://ecolint.managebac.com/student/tasks/1");
+  assert.strictEqual(L.eventLink({ description: "See https://classroom.google.com/c/x/a/y/details for info" }, {}), "https://classroom.google.com/c/x/a/y/details");
+  assert.strictEqual(L.eventLink({}, { url: "webcal://ecolint.managebac.com/student/events/feed.ics?t=1" }), "https://ecolint.managebac.com/student");
+  assert.strictEqual(L.eventLink({}, { url: "https://script.google.com/macros/s/x/exec?token=y" }), "https://classroom.google.com/a/not-turned-in/all");
+});

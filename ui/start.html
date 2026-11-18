@@ -70,6 +70,8 @@ footer a { color: var(--muted); }
 .pblock.done { opacity: .55; }
 .pblock.done b { text-decoration: line-through; }
 .plannote { font-size: 13px; color: var(--muted); margin-top: 8px; }
+.item.linked { cursor: pointer; }
+.item.linked:hover { filter: brightness(.97); }
 .week-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
 .week-head h2 { margin: 0; }
 .week-head .range { font-weight: 600; font-size: 15px; }
@@ -257,12 +259,19 @@ function itemHtml(e, feeds, done, late) {
   const f = feeds[e.feed] || { color: "#5a636d", name: "" }, due = dueOf(e);
   const plan = isPlan(e), assess = plan && isAssess(e);
   const time = due.allDay ? "All day" : due.at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-  const title = e.url ? `<a class="ti" href="${esc(e.url)}" title="${esc(e.description || e.title)}">${esc(e.title)}</a>` : `<span class="ti" title="${esc(e.description || e.title)}">${esc(e.title)}</span>`;
-  return `<div class="item ${done ? "done" : ""} ${late ? "late" : ""} ${plan ? "plan" : ""} ${assess ? "assess" : ""}" style="--c:${esc(f.color)}">
+  const link = eventLink(e, f);
+  const title = link ? `<a class="ti" href="${esc(link)}" title="${esc(e.description || e.title)}">${esc(e.title)}</a>` : `<span class="ti" title="${esc(e.description || e.title)}">${esc(e.title)}</span>`;
+  return `<div class="item ${done ? "done" : ""} ${late ? "late" : ""} ${plan ? "plan" : ""} ${assess ? "assess" : ""} ${link ? "linked" : ""}" style="--c:${esc(f.color)}" data-link="${esc(link)}">
     <input type="checkbox" class="tick" data-uid="${esc(e.uid)}" ${done ? "checked" : ""} aria-label="Done: ${esc(e.title)}">
     <div>${title}<div class="meta">${late ? due.at.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }) + " · " : ""}${plan && !assess ? "Recommended · may come up in class" : time + (f.name ? " · " + esc(f.name) : "")}</div></div></div>`;
 }
 const OVERDUE_HOURS = 24; // how long a missed deadline stays in the Overdue strip
+// clicking anywhere on an item (not its tick box) opens the task in ManageBac or Classroom
+document.addEventListener("click", e => {
+  const item = e.target.closest(".item.linked");
+  if (!item || e.target.closest("input, a")) return;
+  location.href = item.dataset.link;
+});
 function drawWeek() {
   const body = document.getElementById("weekBody");
   if (!CAL || !CAL.feeds.length) {

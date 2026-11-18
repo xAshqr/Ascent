@@ -96,7 +96,8 @@
         const d = dueOf(e), late = d.at.getTime() < now;
         const when = late ? "Overdue" : localDateKey(d.at) === localDateKey(now) ? "Today" : d.at.toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
         const inner = `<span class="when">${when}</span><span class="t"><i style="background:${esc(feeds[e.feed]?.color || "#888")}"></i>${esc(e.title)}</span>`;
-        return e.url ? `<a class="${late ? "late" : ""}" href="${esc(e.url)}" target="_blank">${inner}</a>` : `<div class="${late ? "late" : ""}">${inner}</div>`;
+        const link = eventLink(e, feeds[e.feed]);
+        return link ? `<a class="${late ? "late" : ""}" href="${esc(link)}" target="_blank">${inner}</a>` : `<div class="${late ? "late" : ""}">${inner}</div>`;
       }).join("") : `<div class="calm" style="display:block">Nothing due in the next 7 days.</div>`;
   }
 

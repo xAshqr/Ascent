@@ -62,7 +62,8 @@ function lobbyTasks(S, cal, now) {
   const tasks = [], profile = S.profile, done = new Set(cal?.done || []);
   const soon = (cal?.events || []).filter(e => { const d = dueOf(e).at.getTime(); return d >= now - 6 * 3600e3 && d - now <= 48 * 3600e3 && !done.has(e.uid) && !e.completed && !e.uid.startsWith("sheet:"); })
     .sort((a, b) => dueOf(a).at - dueOf(b).at);
-  for (const e of soon.slice(0, 2)) tasks.push({ kind: "deadline", title: e.title, detail: whenText(dueOf(e)), href: e.url || "" });
+  const feeds = Object.fromEntries((cal?.feeds || []).map(f => [f.id, f]));
+  for (const e of soon.slice(0, 2)) tasks.push({ kind: "deadline", title: e.title, detail: whenText(dueOf(e)), href: eventLink(e, feeds[e.feed]) });
 
   const due = dueCards(S.cards, now, null, S).length;
   if (due > 0) tasks.push({ kind: "review", title: "Review " + due + (due === 1 ? " card" : " cards"), detail: "Spaced repetition, all subjects", go: "review" });
@@ -104,10 +105,12 @@ const TEST_WORDS = /\b(test|quiz|exam|mock|assessment|unit test|ia deadline|summ
 // Summative counts towards your grade: studying is required. Formative is a practice check:
 // recommended. Says so in the title or ManageBac's description; otherwise exams, mocks and unit
 // tests count as summative and quizzes as formative.
-function testKind(e) {
+// One exception: in Math, quizzes count (summative).
+function testKind(e, subject) {
   const t = (e.title || "") + " " + (e.description || "");
   if (/\bformative\b/i.test(t)) return "formative";
   if (/\bsummative\b/i.test(t)) return "summative";
+  if (subject === "math" && /\bquiz/i.test(t)) return "summative";
   if (/\b(exam|mock|unit test|end of unit|final test|ia deadline)\b/i.test(t)) return "summative";
   if (/\b(quiz|check|practice|kahoot|exit ticket|pop quiz)\b/i.test(t)) return "formative";
   return "summative"; // a plain "test": safer to treat it as one that counts
@@ -137,7 +140,8 @@ function planDay(S, cal, now, opts = {}) {
   const yest = S.activity.studied?.[yesterday] || {};
   const tests = (cal?.events || []).map(e => ({ e, at: dueOf(e).at.getTime() }))
     .filter(x => x.at > now - 3600e3 && x.at - now < 15 * DAY && (TEST_WORDS.test(x.e.title) || (x.e.uid || "").startsWith("sheet:") && /quiz|test|exam/i.test(x.e.title)))
-    .map(x => ({ ...x, kind: testKind(x.e), subject: eventSubject(x.e, subjects), days: Math.max(0, Math.round((dayStartLocal(x.at) - dayStartLocal(now)) / DAY)) }));
+    .map(x => ({ ...x, subject: eventSubject(x.e, subjects) }))
+    .map(x => ({ ...x, kind: testKind(x.e, x.subject), days: Math.max(0, Math.round((dayStartLocal(x.at) - dayStartLocal(now)) / DAY)) }));
   const due = dueCards(S.cards, now, null, S);
 
   const scored = subjects.map(sub => {
@@ -184,3 +188,19 @@ function planDay(S, cal, now, opts = {}) {
 function dayStartLocal(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
 
 if (typeof module !== "undefined") Object.assign(module.exports, { planDay, lastStudied, testKind });
+
+// Where a calendar item should open: its own link (ManageBac task, Classroom assignment), else
+// the first link in its description, else that site's task list.
+function eventLink(e, feed) {
+  if (e.url && /^https?:\/\//i.test(e.url)) return e.url;
+  const inText = String(e.description || "").match(/https?:\/\/[^\s<>"')]+/);
+  if (inText) return inText[0];
+  const src = (feed && feed.url || "").replace(/^webcal:/i, "https:");
+  try {
+    const host = new URL(src).hostname;
+    if (host.includes("managebac")) return "https://" + host + "/student";
+    if (host.includes("script.google") || host.includes("google.com")) return "https://classroom.google.com/a/not-turned-in/all";
+  } catch {}
+  return "";
+}
+if (typeof module !== "undefined") Object.assign(module.exports, { eventLink });
