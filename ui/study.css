@@ -170,7 +170,15 @@ textarea { min-height: 84px; resize: vertical; }
 .flash .back { font-size: 20px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); text-wrap: balance; }
 .flash .where { font-size: 13px; color: var(--scree); }
 .rate { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-.rate .btn { padding: 10px 8px; display: grid; gap: 2px; justify-items: center; }
+.rate .btn { padding: 10px 8px; display: grid; gap: 2px; justify-items: center; background: var(--paper); color: var(--ink);
+  border: 1px solid var(--line); box-shadow: inset 0 3px 0 var(--k); }
+.rate .btn:hover { border-color: var(--k); }
+.rate .btn .ivl { color: var(--k); opacity: 1; font-weight: 600; }
+.rate [data-r="again"] { --k: var(--accent); }
+.rate [data-r="hard"] { --k: var(--warn); }
+.rate [data-r="good"] { --k: var(--good); background: color-mix(in srgb, var(--good) 12%, var(--paper)); border-color: color-mix(in srgb, var(--good) 45%, var(--line)); }
+.rate [data-r="easy"] { --k: #3d7fd6; }
+@media (prefers-color-scheme: dark) { .rate [data-r="easy"] { --k: #6aa6ff; } }
 .rate .ivl { font-size: 12px; font-weight: 500; opacity: .75; font-variant-numeric: tabular-nums; }
 .rate kbd { font-size: 10px; opacity: .6; border-color: currentColor; }
 kbd { font: 12px ui-monospace, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; }
