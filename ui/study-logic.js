@@ -105,6 +105,32 @@ const TEST_WORDS = /\b(test|quiz|exam|mock|assessment|unit test|ia deadline|summ
 // Summative counts towards your grade: studying is required. Formative is a practice check:
 // recommended. Says so in the title or ManageBac's description; otherwise exams, mocks and unit
 // tests count as summative and quizzes as formative.
+// Is this calendar item a test? The title says so, or the description clearly announces one:
+// "test on Friday", "there will be a quiz", "summative assessment: ...". A passing mention
+// ("this helps for the test") doesn't count.
+const ANNOUNCE = /\b(test|quiz|exam|assessment|mock)\s+(on|is|will be|next|this|in class|date|:)|\b(there will be|we will have|we'll have|you will have|you'll have|we have|upcoming|prepare for)\s+(a|an|the|our)?\s*(summative|formative|short|unit|end[- ]of[- ]unit|vocab(ulary)?)?\s*(test|quiz|exam|assessment)\b|\b(summative|formative)\s+(test|quiz|assessment|task)\b|\b(test|quiz|exam)\s+(next|this)\s+(week|monday|tuesday|wednesday|thursday|friday)\b/i;
+function isTestEvent(e) {
+  if (TEST_WORDS.test(e.title || "")) return true;
+  return ANNOUNCE.test(String(e.description || ""));
+}
+// A date written in the description ("test on 25/11", "Test: 3 December", "quiz Nov 28"):
+// the test's own day, which can differ from the homework's due date. Returns ms or null.
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+function testDateFrom(text, around) {
+  const t = String(text || "").toLowerCase();
+  const near = /(test|quiz|exam|assessment|mock)[^.\n]{0,40}?(\d{1,2})[./](\d{1,2})(?![./]?\d{3})|(test|quiz|exam|assessment|mock)[^.\n]{0,40}?(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|(test|quiz|exam|assessment|mock)[^.\n]{0,40}?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})/;
+  const m = t.match(near);
+  if (!m) return null;
+  let day, month;
+  if (m[2]) { day = +m[2]; month = +m[3] - 1; }          // 25/11 (day first, as in Switzerland)
+  else if (m[5]) { day = +m[5]; month = MONTHS.indexOf(m[6]); }
+  else { day = +m[9]; month = MONTHS.indexOf(m[8]); }
+  if (!(day >= 1 && day <= 31 && month >= 0 && month <= 11)) return null;
+  const base = new Date(around), d = new Date(base.getFullYear(), month, day, 9);
+  if (d.getTime() < around - 180 * DAY) d.setFullYear(d.getFullYear() + 1); // "3 Jan" written in December
+  return d.getTime();
+}
+
 // One exception: in Math, quizzes count (summative).
 function testKind(e, subject) {
   const t = (e.title || "") + " " + (e.description || "");
@@ -138,8 +164,9 @@ function planDay(S, cal, now, opts = {}) {
   const subjects = S.profile.subjects.filter(s => !s.core);
   const today = localDateKey(now), yesterday = localDateKey(now - DAY);
   const yest = S.activity.studied?.[yesterday] || {};
-  const tests = (cal?.events || []).map(e => ({ e, at: dueOf(e).at.getTime() }))
-    .filter(x => x.at > now - 3600e3 && x.at - now < 15 * DAY && (TEST_WORDS.test(x.e.title) || (x.e.uid || "").startsWith("sheet:") && /quiz|test|exam/i.test(x.e.title)))
+  const tests = (cal?.events || []).filter(e => isTestEvent(e))
+    .map(e => ({ e, at: (!TEST_WORDS.test(e.title || "") && testDateFrom(e.description, dueOf(e).at.getTime())) || dueOf(e).at.getTime() }))
+    .filter(x => x.at > now - 3600e3 && x.at - now < 15 * DAY)
     .map(x => ({ ...x, subject: eventSubject(x.e, subjects) }))
     .map(x => ({ ...x, kind: testKind(x.e, x.subject), days: Math.max(0, Math.round((dayStartLocal(x.at) - dayStartLocal(now)) / DAY)) }));
   const due = dueCards(S.cards, now, null, S);
@@ -175,7 +202,9 @@ function planDay(S, cal, now, opts = {}) {
     const paper = S.resources.find(x => x.subject === p.sub.id && x.kind === "paper" && !(x.attempts || []).length);
     const fresh = Object.keys(p.ts).find(k => p.ts[k].state === "new");
     let focus;
-    if (p.test) focus = `Prepare for "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}": practice questions on its topics${paper ? `, or ${paper.title}` : ""}`;
+    if (p.test) focus = TEST_WORDS.test(p.test.e.title)
+      ? `Prepare for "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}": practice questions on its topics${paper ? `, or ${paper.title}` : ""}`
+      : `Prepare for the ${p.test.kind} test mentioned in "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}"${paper ? `; try ${paper.title}` : ""}`;
     else if (p.stale.length) focus = `Re-check ${p.stale[0]} with practice questions`;
     else if (p.rank.placement) focus = paper ? `Ranked session: ${paper.title}` : "A ranked past paper to set your peak";
     else if (fresh) focus = `Practice questions on ${fresh}`;
@@ -187,7 +216,7 @@ function planDay(S, cal, now, opts = {}) {
 }
 function dayStartLocal(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
 
-if (typeof module !== "undefined") Object.assign(module.exports, { planDay, lastStudied, testKind });
+if (typeof module !== "undefined") Object.assign(module.exports, { planDay, lastStudied, testKind, isTestEvent, testDateFrom });
 
 // Where a calendar item should open: its own link (ManageBac task, Classroom assignment), else
 // the first link in its description, else that site's task list.

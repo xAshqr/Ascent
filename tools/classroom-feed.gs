@@ -83,7 +83,7 @@ function buildCalendar_() {
       lines.push('SUMMARY:' + esc_(course.name + ': ' + w.title));
       lines.push(hasTime ? 'DTSTART:' + stamp_(due) : 'DTSTART;VALUE=DATE:' + pad_(d.year, 4) + pad_(d.month, 2) + pad_(d.day, 2));
       if (w.alternateLink) lines.push('URL:' + w.alternateLink);
-      if (w.description) lines.push('DESCRIPTION:' + esc_(w.description.slice(0, 300)));
+      if (w.description) lines.push('DESCRIPTION:' + esc_(w.description.slice(0, 1500))); // long enough to catch "test on ..." further down
       if (done) lines.push('STATUS:COMPLETED');
       lines.push('END:VEVENT');
     });

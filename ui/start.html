@@ -70,6 +70,7 @@ footer a { color: var(--muted); }
 .pblock.done { opacity: .55; }
 .pblock.done b { text-decoration: line-through; }
 .plannote { font-size: 13px; color: var(--muted); margin-top: 8px; }
+.testtag { font-size: 10px; font-weight: 700; padding: 0 5px; border-radius: 4px; background: var(--accent); color: #fff; vertical-align: 1px; }
 .item.linked { cursor: pointer; }
 .item.linked:hover { filter: brightness(.97); }
 .week-head { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
@@ -263,7 +264,7 @@ function itemHtml(e, feeds, done, late) {
   const title = link ? `<a class="ti" href="${esc(link)}" title="${esc(e.description || e.title)}">${esc(e.title)}</a>` : `<span class="ti" title="${esc(e.description || e.title)}">${esc(e.title)}</span>`;
   return `<div class="item ${done ? "done" : ""} ${late ? "late" : ""} ${plan ? "plan" : ""} ${assess ? "assess" : ""} ${link ? "linked" : ""}" style="--c:${esc(f.color)}" data-link="${esc(link)}">
     <input type="checkbox" class="tick" data-uid="${esc(e.uid)}" ${done ? "checked" : ""} aria-label="Done: ${esc(e.title)}">
-    <div>${title}<div class="meta">${late ? due.at.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }) + " · " : ""}${plan && !assess ? "Recommended · may come up in class" : time + (f.name ? " · " + esc(f.name) : "")}</div></div></div>`;
+    <div>${title}${isTestEvent(e) ? ' <span class="testtag">Test</span>' : ""}<div class="meta">${late ? due.at.toLocaleDateString(undefined, { weekday: "short", day: "numeric" }) + " · " : ""}${plan && !assess ? "Recommended · may come up in class" : time + (f.name ? " · " + esc(f.name) : "")}</div></div></div>`;
 }
 const OVERDUE_HOURS = 24; // how long a missed deadline stays in the Overdue strip
 // clicking anywhere on an item (not its tick box) opens the task in ManageBac or Classroom

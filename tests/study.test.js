@@ -134,3 +134,34 @@ test("calendar items open their task", () => {
   assert.strictEqual(L.eventLink({}, { url: "webcal://ecolint.managebac.com/student/events/feed.ics?t=1" }), "https://ecolint.managebac.com/student");
   assert.strictEqual(L.eventLink({}, { url: "https://script.google.com/macros/s/x/exec?token=y" }), "https://classroom.google.com/a/not-turned-in/all");
 });
+
+test("tests announced in a task's description count; passing mentions don't", () => {
+  assert.ok(L.isTestEvent({ title: "Unit 2 revision", description: "There will be a summative test on population next week." }));
+  assert.ok(L.isTestEvent({ title: "Case studies", description: "Test on 25/11 covering migration." }));
+  assert.ok(L.isTestEvent({ title: "Homework", description: "Formative assessment: short answers on climate." }));
+  assert.ok(L.isTestEvent({ title: "Population quiz" }));
+  assert.ok(!L.isTestEvent({ title: "Worksheet 4", description: "This worksheet will help you understand the test material later." }));
+  assert.ok(!L.isTestEvent({ title: "Read chapter 3", description: "Answer questions 1-5." }));
+});
+
+test("the test's own date in the description wins over the homework due date", () => {
+  const around = Date.parse("2026-11-19T12:00:00");
+  const d = new Date(L.testDateFrom("Revision sheet. Test on 25/11 covering migration.", around));
+  assert.deepStrictEqual([d.getDate(), d.getMonth()], [25, 10]);
+  const e = new Date(L.testDateFrom("Summative test: 3 December", around));
+  assert.deepStrictEqual([e.getDate(), e.getMonth()], [3, 11]);
+  const j = new Date(L.testDateFrom("quiz Jan 8", Date.parse("2026-12-15T12:00")));
+  assert.deepStrictEqual([j.getFullYear(), j.getMonth(), j.getDate()], [2027, 0, 8]);
+  assert.strictEqual(L.testDateFrom("Answer questions 1-5 by Friday", around), null);
+});
+
+test("plan: a Geography test hidden in a task description is picked up", () => {
+  const S = planState({ profile: { ...planState().profile, subjects: [...planState().profile.subjects, sub("geo", { name: "Geography" })] } });
+  const now = Date.parse("2026-11-19T12:00:00");
+  const cal = { events: [{ uid: "g", title: "Geo Diploma SL Class 2026-27 Mr Reid: Unit 2 revision", description: "There will be a summative test on 23/11 on population.", utc_ms: now + 10 * DAY }] };
+  const p = L.planDay(S, cal, now);
+  const geo = p.blocks.find(b => b.subject === "geo");
+  assert.ok(geo, JSON.stringify(p.blocks.map(b => b.subject)));
+  assert.strictEqual(geo.need, "required");
+  assert.match(geo.reasons.join(" "), /summative test in 4 days/);
+});
