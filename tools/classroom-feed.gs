@@ -4,7 +4,7 @@
  * Runs in YOUR Google account (script.google.com) and reads YOUR Classroom with Google's
  * official Classroom API:
  *  - Calendar: your assignments and due dates, served as a link only Ascent knows.
- *    Turned-in work is marked as done.
+ *    Turned-in work is marked as done. Tests teachers announce in Stream posts are added too.
  *  - Resources: the files and links teachers post (in assignments and materials), with their
  *    class and Classroom topic, so Ascent's Study lobby files them by itself.
  *  - Drive: once an hour, sorts those files into  Ascent / <class> / <topic>  in your Drive.
@@ -88,6 +88,7 @@ function buildCalendar_() {
       lines.push('END:VEVENT');
     });
   });
+  announcedTests_(courses, from, to).forEach(t => lines.push.apply(lines, t));
   lines.push('END:VCALENDAR');
   return lines.join('\r\n');
 }
@@ -119,6 +120,71 @@ function stamp_(ms) {
   const x = new Date(ms);
   return pad_(x.getUTCFullYear(), 4) + pad_(x.getUTCMonth() + 1, 2) + pad_(x.getUTCDate(), 2) + 'T' +
     pad_(x.getUTCHours(), 2) + pad_(x.getUTCMinutes(), 2) + '00Z';
+}
+
+// ---------- tests announced in Stream posts ----------
+// Some teachers announce tests as a post, not an assignment. Posts from the last 30 days that
+// clearly announce a test become calendar items called "Test announced: ...". The date comes
+// from the post ("25/11", "3 December", "Friday", "next Thursday", "tomorrow"); with no date it's
+// placed a week after the post and says "date not stated".
+
+const ANNOUNCE_ = /\b(test|quiz|exam|assessment|mock)\s+(on|is|will be|next|this|in class|date|tomorrow|:)|\b(there will be|we will have|we'll have|you will have|you'll have|we have|upcoming|prepare for|reminder:?)\s+(a|an|the|our)?\s*(summative|formative|short|unit|end[- ]of[- ]unit|vocab(ulary)?)?\s*(test|quiz|exam|assessment)\b|\b(summative|formative)\s+(test|quiz|assessment)\b|\b(test|quiz|exam)\s+(next|this)\s+(week|monday|tuesday|wednesday|thursday|friday)\b/i;
+const MONTHS_ = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+const DAYS_ = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+/** The test's date from a post, relative to when it was posted: { ms, stated }. */
+function announcedDate_(text, postedMs) {
+  const t = String(text || '').toLowerCase(), posted = new Date(postedMs);
+  let m = t.match(/(test|quiz|exam|assessment|mock)[^.\n]{0,60}?(\d{1,2})[./](\d{1,2})(?![./]?\d{3})/);
+  if (m) return fromDay_(+m[2], +m[3] - 1, posted);
+  m = t.match(/(test|quiz|exam|assessment|mock)[^.\n]{0,60}?(\d{1,2})(?:st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/);
+  if (m) return fromDay_(+m[2], MONTHS_.indexOf(m[3]), posted);
+  m = t.match(/(test|quiz|exam|assessment|mock)[^.\n]{0,60}?(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\s+(\d{1,2})/);
+  if (m) return fromDay_(+m[3], MONTHS_.indexOf(m[2]), posted);
+  if (/\btomorrow\b/.test(t)) return { ms: posted.getTime() + 864e5, stated: true };
+  m = t.match(/\b(next\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/);
+  if (m) {
+    const want = DAYS_.indexOf(m[2]);
+    // "Friday" and "next Friday" both mean the coming one: if that's wrong, it's early, not late
+    const add = (want - posted.getDay() + 7) % 7 || 7;
+    return { ms: posted.getTime() + add * 864e5, stated: true };
+  }
+  if (/\bnext week\b/.test(t)) return { ms: posted.getTime() + 7 * 864e5, stated: false };
+  return { ms: posted.getTime() + 7 * 864e5, stated: false };
+}
+function fromDay_(day, month, posted) {
+  if (!(day >= 1 && day <= 31 && month >= 0 && month <= 11)) return { ms: posted.getTime() + 7 * 864e5, stated: false };
+  const d = new Date(posted.getFullYear(), month, day, 9);
+  if (d.getTime() < posted.getTime() - 60 * 864e5) d.setFullYear(d.getFullYear() + 1);
+  return { ms: d.getTime(), stated: true };
+}
+
+/** Calendar lines for tests announced in Stream posts. */
+function announcedTests_(courses, from, to) {
+  const out = [], since = Date.now() - 30 * 864e5;
+  courses.forEach(course => {
+    let posts = [];
+    try { posts = listAll_(t => Classroom.Courses.Announcements.list(course.id, { pageToken: t, pageSize: 50 }), 'announcements'); }
+    catch (err) { SKIPPED.push(course.name + ' (posts: ' + String(err.message || err).slice(0, 60) + ')'); return; }
+    posts.forEach(p => {
+      const posted = Date.parse(p.creationTime || p.updateTime || '') || 0;
+      if (posted < since || !ANNOUNCE_.test(p.text || '')) return;
+      const when = announcedDate_(p.text, posted);
+      if (when.ms < from || when.ms > to) return;
+      const d = new Date(when.ms);
+      const first = String(p.text).replace(/\s+/g, ' ').trim().slice(0, 70);
+      out.push([
+        'BEGIN:VEVENT',
+        'UID:classroom-post-' + p.id + '@ascent',
+        'SUMMARY:' + esc_(course.name + ': Test announced' + (when.stated ? '' : ' (date not stated)') + ': ' + first),
+        'DTSTART;VALUE=DATE:' + pad_(d.getFullYear(), 4) + pad_(d.getMonth() + 1, 2) + pad_(d.getDate(), 2),
+        'URL:' + (p.alternateLink || 'https://classroom.google.com'),
+        'DESCRIPTION:' + esc_((when.stated ? '' : 'The post gives no date; check with your teacher. ') + String(p.text).slice(0, 1500)),
+        'END:VEVENT'
+      ]);
+    });
+  });
+  return out;
 }
 
 // ---------- resources ----------
@@ -235,6 +301,7 @@ function organiseDrive() {
  *     "https://www.googleapis.com/auth/classroom.coursework.me.readonly",
  *     "https://www.googleapis.com/auth/classroom.courseworkmaterials.readonly",
  *     "https://www.googleapis.com/auth/classroom.topics.readonly",
+ *     "https://www.googleapis.com/auth/classroom.announcements.readonly",
  *     "https://www.googleapis.com/auth/drive",
  *     "https://www.googleapis.com/auth/script.scriptapp"
  *   ],
@@ -243,6 +310,7 @@ function organiseDrive() {
  *   "runtimeVersion": "V8"
  * }
  *
+ * classroom.announcements.readonly lets it read Stream posts, for tests announced there.
  * classroom.* are the student "see my own classes" permissions (teacher-level ones are refused
  * for students). drive lets the script copy files and make shortcuts in your Drive;
  * script.scriptapp lets "setup" turn on the hourly sorting.
