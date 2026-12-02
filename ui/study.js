@@ -713,7 +713,7 @@
     const d = loaded.data || {};
     S = { profile: d.profile || starterProfile(), sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [],
       classMap: d.classMap || {}, classesConfirmed: d.classesConfirmed || [], classes: d.classes || [], pending: d.pending || [], dismissed: d.dismissed || [], lastSync: d.lastSync || 0,
-      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [] }, d.practice || {}) };
+      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [], confidence: {} }, d.practice || {}) };
     fillEmptyTopics();
     S.cards.forEach(c => migrateCard(c, Date.now()));
     INBOX = loaded.inbox || [];

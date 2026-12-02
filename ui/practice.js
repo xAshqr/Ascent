@@ -14,7 +14,8 @@
   const NAMES = { questions: "Questions", mock: "Mock exam", blurt: "Blurt", feynman: "Explain it simply" };
   let mode = "home", subject = null, topic = "";
   let all = [];                                   // bank + your own questions, with ids
-  const refreshBank = () => { all = practiceQuestions(QUESTIONS, P().own); };
+  const subsOf = (sid, t) => (SUBTOPICS[sid] && SUBTOPICS[sid][t]) || [];
+  const refreshBank = () => { all = practiceQuestions(QUESTIONS, P().own).map(q => ({ ...q, sub: subtopicOf(q, subsOf(q.subject, q.topic)) })); P().confidence = P().confidence || {}; };
   const flagged = () => P().flagged;
   const topicsOf = id => { const s = Study.subjects().find(x => x.id === id); return s ? topicsFor(s).map(t => t.name) : []; };
   const fmtDate = t => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
@@ -24,9 +25,10 @@
   // ---------- moving around: Practice home, then one activity for one topic ----------
   // something in progress that leaving would throw away
   const busy = () => (mode === "mock" && P().live && P().live.stage === "exam") || (mode === "blurt" && bl && bl.stage === "map");
-  function go(m, t) {
+  let qsub = "";
+  function go(m, t, sub) {
     if (busy() && m !== mode) { Study.setStatus("Finish or abandon what you're doing first."); return; }
-    mode = m; if (t !== undefined) topic = t;
+    mode = m; if (t !== undefined) topic = t; qsub = sub || "";
     if (m === "questions") { cur = null; stage = "answer"; }
     if (m === "blurt" && bl?.stage !== "map") bl = null;
     if (m === "feynman") fy = null;
@@ -34,7 +36,7 @@
     frame(); body(); scrollTo(0, 0);
   }
   $("prBack").addEventListener("click", () => go("home"));
-  $("prTopicSel").addEventListener("change", () => go(mode, $("prTopicSel").value));
+  $("prTopicSel").addEventListener("change", () => go(mode, $("prTopicSel").value, ""));
   function lock() { $("prBack").disabled = busy(); }
   function ensureSubject() {
     const list = Study.graded();
@@ -48,7 +50,7 @@
     if (!home) {
       $("prAbout").textContent = ABOUT[mode];
       $("prBack").textContent = "← " + Study.subName(subject);
-      $("prWhere").innerHTML = `<b>${esc(NAMES[mode])}</b>`;
+      $("prWhere").innerHTML = `<b>${esc(NAMES[mode])}</b>${mode === "questions" && qsub ? ` <span class="muted">· ${esc(qsub)}</span>` : ""}`;
       const names = topicsOf(subject), sel = $("prTopicSel");
       sel.hidden = mode === "mock";
       if (mode !== "questions" && !topic) topic = names[0] || "";
@@ -107,11 +109,7 @@
         ${tile("cards", "#4fbf7a", "Flashcards", cards ? `${due} due, ${cards} cards` : "No cards yet", "cards")}
         ${weak ? tile("drill", "#e0524a", "Weakest topic", `${weak.topic}, ${weak.pct}%`, "drill") : ""}
       </div></section>`;
-    const topics = `<div class="tlist">${topicsOf(subject).map(t => `<div class="trow"><span class="tn">${esc(t)} ${badge(t)}</span><span class="tacts">
-        <button type="button" class="btn ghost sm" data-go="questions" data-t="${esc(t)}">Questions${countIn(t) ? ` <span class="muted num">${countIn(t)}</span>` : ""}</button>
-        <button type="button" class="btn ghost sm" data-go="blurt" data-t="${esc(t)}">Blurt</button>
-        <button type="button" class="btn ghost sm" data-go="feynman" data-t="${esc(t)}">Explain</button></span></div>`).join("")
-        || `<div class="calm">No topics for this subject yet. Add them in Settings.</div>`}</div>`;
+    const topics = topicsHtml(sub);
     $("prHome").innerHTML = `
       <header class="hero">
         <div class="hero-row">
@@ -128,7 +126,15 @@
       ${live ? `<div class="resume"><span>You have a ${esc(Study.subName(live.subject))} mock ${live.stage === "exam" ? "in progress" : "waiting to be marked"}.</span><button class="btn red sm" type="button" id="prResume">Continue</button></div>` : ""}
       ${tab === "tools" ? tools : topics}`;
     $("prHome").querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; drawHome(); });
-    $("prHome").querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go, b.dataset.t));
+    $("prHome").querySelectorAll("[data-go]").forEach(b => b.onclick = e => { e.stopPropagation(); go(b.dataset.go, b.dataset.t, b.dataset.sub); });
+    $("prHome").querySelectorAll("[data-conf]").forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const k = b.closest("[data-ck]").dataset.ck, v = +b.dataset.conf, c = P().confidence;
+      if (c[k] === v) delete c[k]; else c[k] = v;
+      Study.save(); drawHome();
+    });
+    $("prHome").querySelectorAll("[data-open]").forEach(b => b.onclick = () => { const t = b.dataset.open; open.has(t) ? open.delete(t) : open.add(t); drawHome(); });
+    if ($("prOpenAll")) $("prOpenAll").onclick = () => { const names = topicsOf(subject); if (open.size >= names.length) open.clear(); else names.forEach(t => open.add(t)); drawHome(); };
     $("prGoal").onclick = () => { sub.target = target >= 7 ? 4 : target + 1; Study.save(); drawHome(); };
     const acts = {
       bank: () => go("questions", ""), mock: () => go("mock"), blurt: () => go("blurt", topic || ""), feynman: () => go("feynman", topic || ""),
@@ -138,6 +144,57 @@
     $("prHome").querySelectorAll("[data-act]").forEach(b => b.onclick = acts[b.dataset.act]);
     if ($("prResume")) $("prResume").onclick = () => { subject = live.subject; go("mock"); };
   }
+
+  // ---------- topics and progress: confidence (yours) next to performance (your results) ----------
+  const CONF = ["Not yet", "Shaky", "Getting there", "Confident"];
+  const open = new Set();
+  const ckey = (t, st) => subject + "|" + t + (st ? "|" + st : "");
+  function dots(k) {
+    const v = P().confidence[k] || 0;
+    return `<span class="conf" data-ck="${esc(k)}" role="group" aria-label="Confidence">${CONF.map((n, i) => `<button type="button" data-conf="${i + 1}" class="c${i + 1} ${i + 1 <= v ? "on" : ""}" title="${n}" aria-pressed="${i + 1 === v}"></button>`).join("")}<span class="cl">${v ? CONF[v - 1] : "Rate"}</span></span>`;
+  }
+  const tone = p => p === null ? "" : p >= 70 ? "good" : p >= 50 ? "mid" : "low";
+  const bar = (p, label) => `<span class="perf ${tone(p)}"><span class="pb"><i style="width:${p ?? 0}%"></i></span><span class="pv num">${p === null ? (label || "No results") : p + "%"}</span></span>`;
+  function topicsHtml(sub) {
+    const names = topicsOf(subject), now = Date.now();
+    const ranked = topicStatus({ ...sub, topics: names }, Study.S.sessions, now);
+    const rows = names.map(t => ({ t, p: topicProgress(all, P(), Study.S.sessions, subject, t, subsOf(subject, t)), c: P().confidence[ckey(t)] || 0 }));
+    const rated = rows.filter(r => r.c), scored = rows.filter(r => r.p.score !== null);
+    const avg = scored.length ? Math.round(scored.reduce((a, r) => a + r.p.score, 0) / scored.length) : null;
+    const gaps = rows.map(r => ({ ...r, gap: confidenceGap(r.c, r.p.score, r.p.evidence) })).filter(r => r.gap);
+    const counts = [1, 2, 3, 4].map(i => rows.filter(r => r.c === i).length);
+    const summary = `<div class="psum">
+      <div><div class="small muted">Confidence</div><div class="cdist">${counts.map((n, i) => n ? `<span class="c${i + 1}" style="flex:${n}" title="${CONF[i]}: ${n}"></span>` : "").join("")}${rows.length - rated.length ? `<span class="c0" style="flex:${rows.length - rated.length}" title="Not rated: ${rows.length - rated.length}"></span>` : ""}</div>
+        <div class="small muted">${rated.length} of ${rows.length} topics rated${counts[3] ? `, ${counts[3]} confident` : ""}</div></div>
+      <div><div class="small muted">Performance</div><div class="big num">${avg === null ? "–" : avg + "%"}</div><div class="small muted">${scored.length} of ${rows.length} topics with results</div></div>
+      ${gaps.length ? `<div class="gaps"><div class="small muted">Worth a look</div>${gaps.slice(0, 3).map(g => `<div class="small">${g.gap === "over" ? "⚠" : "↑"} <b>${esc(g.t)}</b>: ${g.gap === "over" ? `you feel ${CONF[g.c - 1].toLowerCase()}, results say ${g.p.score}%` : `results say ${g.p.score}%, better than you think`}</div>`).join("")}</div>` : ""}
+    </div>`;
+    const card = ({ t, p, c }) => {
+      const subs = subsOf(subject, t), isOpen = open.has(t), gap = confidenceGap(c, p.score, p.evidence), r = ranked[t];
+      const stats = [
+        p.questions.total ? `Questions ${p.questions.tried ? `${p.questions.got}/${p.questions.of} marks, ` : ""}${p.questions.tried} of ${p.questions.total} tried` : "No bank questions yet",
+        p.papers ? `Papers ${p.papers.pct}% (${p.papers.n})` : "",
+        p.blurt ? `Blurt ${p.blurt.hit}/${p.blurt.total}` : "",
+        p.feynman ? `Explain ${p.feynman.hit}/${p.feynman.total}` : "",
+        r?.state === "verified" ? "Ranked ✓ recently" : r?.state === "stale" ? "Ranked, needs re-checking" : "",
+      ].filter(Boolean);
+      return `<div class="tcard ${isOpen ? "open" : ""} ${gap ? "gap-" + gap : ""}">
+        <div class="thead" data-open="${esc(t)}" role="button" tabindex="0" aria-expanded="${isOpen}">
+          <span class="chev">${subs.length ? "›" : ""}</span><span class="tn">${esc(t)}</span>${dots(ckey(t))}${bar(p.score)}
+        </div>
+        ${isOpen ? `<div class="tbody">
+          <div class="small muted">${stats.join(" · ")}</div>
+          ${gap === "over" ? `<div class="note warn">You feel ${CONF[c - 1].toLowerCase()} here, but your results average ${p.score}%. Do some questions to check.</div>` : gap === "under" ? `<div class="note good">Your results average ${p.score}%: you know this better than you think.</div>` : ""}
+          <div class="row"><button type="button" class="btn ghost sm" data-go="questions" data-t="${esc(t)}">Questions</button><button type="button" class="btn ghost sm" data-go="blurt" data-t="${esc(t)}">Blurt</button><button type="button" class="btn ghost sm" data-go="feynman" data-t="${esc(t)}">Explain</button></div>
+          ${subs.length ? `<div class="subrows">${subs.map(([st]) => { const q = p.subs[st]; return `<div class="subrow"><span class="sn">${esc(st)}</span>${dots(ckey(t, st))}${bar(q.pct, q.total ? `${q.total} q` : "–")}
+            ${q.total ? `<button type="button" class="x small" data-go="questions" data-t="${esc(t)}" data-sub="${esc(st)}">Practise</button>` : `<span class="x small" style="visibility:hidden">Practise</span>`}</div>`; }).join("")}</div>` : ""}
+        </div>` : ""}
+      </div>`;
+    };
+    return summary + `<div class="row" style="justify-content:space-between;margin:18px 0 8px"><span class="small muted">Rate how sure you feel. Performance comes from questions, papers, blurts and explanations.</span><button type="button" class="x small" id="prOpenAll">${open.size >= names.length ? "Collapse all" : "Show subtopics"}</button></div>
+      <div class="tcards">${rows.map(card).join("") || `<div class="calm">No topics for this subject yet. Add them in Settings.</div>`}</div>`;
+  }
+
   // the subject list in the sidebar
   function sidebar() {
     const v = location.hash.slice(1).split("/")[0] === "practice";
@@ -147,7 +204,7 @@
   // ---------- questions ----------
   let cur = null, stage = "answer", skip = [];
   function drawQuestion() {
-    if (!cur || cur.subject !== subject || (topic && cur.topic !== topic)) { cur = nextQuestion(all, P().attempts, { subject, topic, flagged: flagged(), skip }); stage = "answer"; }
+    if (!cur || cur.subject !== subject || (topic && cur.topic !== topic) || (qsub && cur.sub !== qsub)) { cur = nextQuestion(all, P().attempts, { subject, topic, sub: qsub, flagged: flagged(), skip }); stage = "answer"; }
     if (!cur) {
       const others = [...new Set(all.filter(q => q.subject === subject && !flagged().includes(q.id)).map(q => q.topic))];
       $("prQ").innerHTML = `<div class="calm">No questions ${topic ? "on " + esc(topic) + " " : "for this subject "}yet.${others.length ? ` There are some on ${others.slice(0, 4).map(esc).join(", ")}.` : ""} You can add your own below.</div>`;
@@ -565,5 +622,5 @@
     },
   };
   // the lobby may have loaded before this script did: catch up
-  if (Study.S) { Study.render(); if ($("v-practice").classList.contains("on")) Practice.show(); }
+  if (Study.S) { Study.render(); if ($("v-practice").classList.contains("on")) Practice.show(decodeURIComponent(location.hash.split("/")[1] || "")); }
 })();

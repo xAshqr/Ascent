@@ -36,6 +36,7 @@ test("next question: untried first, then the weakest", () => {
   assert.strictEqual(P.nextQuestion(QS, all.slice(1), { subject: "physics", topic: "A.1 Kinematics" }).id, pool[0].id);
   assert.strictEqual(P.nextQuestion(QS, all, { subject: "physics", topic: "A.1 Kinematics" }).id, pool[2].id);
   assert.notStrictEqual(P.nextQuestion(QS, all, { subject: "physics", topic: "A.1 Kinematics", skip: [pool[2].id] }).id, pool[2].id);
+  assert.ok(P.nextQuestion(QS, all, { subject: "physics", topic: "A.1 Kinematics", skip: pool.map(q => q.id) }), "if you've just done them all, start again");
   assert.strictEqual(P.nextQuestion(QS, [], { subject: "physics", topic: "A.1 Kinematics", flagged: pool.map(q => q.id) }), null);
 });
 
@@ -86,4 +87,40 @@ test("weakest topic needs 3 tries under 60%", () => {
   const at = qs.slice(0, 3).map((q, i) => ({ q: q.id, got: 0, of: q.marks, at: i }));
   assert.deepStrictEqual(P.weakestTopic(QS, at, [{ id: "physics", name: "Physics" }]).topic, "B.5 Current and circuits");
   assert.strictEqual(P.weakestTopic(QS, at.slice(0, 2), [{ id: "physics", name: "Physics" }]), null);
+});
+
+const { SUBTOPICS } = require("../ui/subtopics.js");
+
+test("subtopics belong to real syllabus topics", () => {
+  for (const [subject, topics] of Object.entries(SUBTOPICS)) for (const [topic, subs] of Object.entries(topics)) {
+    assert.ok(SYLLABUS[subject].topics.some(t => t.name === topic), `${subject}: "${topic}"`);
+    for (const s of subs) assert.ok(s[0] && s[1].length, topic + ": " + s[0]);
+  }
+});
+
+test("every bank question lands in a subtopic", () => {
+  const missing = QS.filter(q => SUBTOPICS[q.subject]?.[q.topic] && !P.subtopicOf(q, SUBTOPICS[q.subject][q.topic])).map(q => q.id + ": " + q.text.slice(0, 50));
+  assert.deepStrictEqual(missing, []);
+});
+
+test("topic progress combines questions, papers, blurts and explanations", () => {
+  const qs = QS.map(q => ({ ...q, sub: P.subtopicOf(q, SUBTOPICS[q.subject]?.[q.topic]) }));
+  const kin = qs.filter(q => q.topic === "A.1 Kinematics");
+  const practice = { attempts: [{ q: kin[0].id, got: kin[0].marks, of: kin[0].marks, at: 1 }, { q: kin[1].id, got: 0, of: kin[1].marks, at: 2 }], flagged: [],
+    blurts: [{ subject: "physics", topic: "A.1 Kinematics", hit: 3, total: 5, at: 5 }], feynman: [] };
+  const sessions = [{ subject: "physics", topics: ["A.1 Kinematics"], score: 30, max: 60, at: 3 }];
+  const p = P.topicProgress(qs, practice, sessions, "physics", "A.1 Kinematics", SUBTOPICS.physics["A.1 Kinematics"]);
+  assert.strictEqual(p.questions.tried, 2); assert.strictEqual(p.questions.total, kin.length);
+  assert.strictEqual(p.papers.pct, 50); assert.strictEqual(p.blurt.hit, 3);
+  const subTotal = Object.values(p.subs).reduce((a, s) => a + s.total, 0);
+  assert.strictEqual(subTotal, kin.length, "every question counted in exactly one subtopic");
+  assert.ok(p.score > 0 && p.score < 100); assert.strictEqual(p.evidence, 4);
+  assert.strictEqual(P.topicProgress(qs, { attempts: [], flagged: [], blurts: [], feynman: [] }, [], "physics", "A.5 Relativity", []).score, null);
+});
+
+test("confidence gaps need evidence", () => {
+  assert.strictEqual(P.confidenceGap(4, 30, 3), "over");
+  assert.strictEqual(P.confidenceGap(1, 90, 3), "under");
+  assert.strictEqual(P.confidenceGap(4, 30, 1), null);
+  assert.strictEqual(P.confidenceGap(3, 60, 5), null);
 });

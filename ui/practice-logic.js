@@ -35,9 +35,11 @@ function topicMastery(questions, attempts, subject, flagged) {
 }
 // Next question for a topic (or a whole subject): never-tried first, then the ones you scored worst on
 // longest ago. skip: ids to avoid (the one you just did).
-function nextQuestion(questions, attempts, { subject, topic, flagged, skip } = {}) {
-  const last = latestAttempts(attempts), off = new Set([...(flagged || []), ...(skip || [])]);
-  const pool = questions.filter(q => q.subject === subject && (!topic || q.topic === topic) && !off.has(q.id));
+function nextQuestion(questions, attempts, { subject, topic, sub, flagged, skip } = {}) {
+  const last = latestAttempts(attempts), off = new Set(flagged || []), recent = new Set(skip || []);
+  const fits = questions.filter(q => q.subject === subject && (!topic || q.topic === topic) && (!sub || q.sub === sub) && !off.has(q.id));
+  // avoid the ones you just did, unless that's all there is
+  const pool = fits.some(q => !recent.has(q.id)) ? fits.filter(q => !recent.has(q.id)) : fits;
   if (!pool.length) return null;
   const score = q => { const a = last[q.id]; return a ? [1, a.got / a.of, a.at] : [0, 0, 0]; };
   return pool.slice().sort((a, b) => { const x = score(a), y = score(b); return x[0] - y[0] || x[1] - y[1] || x[2] - y[2]; })[0];
@@ -126,4 +128,48 @@ function weakestTopic(questions, attempts, subjects, flagged) {
   return worst;
 }
 
-if (typeof module !== "undefined") module.exports = { practiceQuestions, topicCode, latestAttempts, topicMastery, nextQuestion, mockMinutes, buildMock, keyPointsFor, parsePointLines, matchPoints, plainness, weakestTopic, autoWords };
+// ---------- progress per topic and subtopic ----------
+// Which subtopic a question is about: the one whose words appear most in its text and mark scheme.
+function subtopicOf(q, subs) {
+  if (!subs || !subs.length) return null;
+  const t = pnorm(q.text + " " + (q.points || []).join(" "));
+  let best = null, top = 0;
+  for (const [name, kws] of subs) {
+    const n = kws.filter(k => t.includes(pnorm(k))).length;
+    if (n > top) { top = n; best = name; }
+  }
+  return best;
+}
+const share = (got, of) => of ? Math.round(100 * got / of) : null;
+// Everything your results say about one topic. questions need .sub set (see subtopicOf).
+// practice: { attempts, flagged, blurts, feynman }; sessions: logged papers and mocks.
+function topicProgress(questions, practice, sessions, subject, topic, subs) {
+  const last = latestAttempts(practice.attempts), off = new Set(practice.flagged || []);
+  const blank = () => ({ tried: 0, total: 0, got: 0, of: 0, pct: null });
+  const q = blank(), bySub = {};
+  for (const [name] of subs || []) bySub[name] = blank();
+  for (const x of questions) {
+    if (x.subject !== subject || x.topic !== topic || off.has(x.id)) continue;
+    const targets = [q]; if (x.sub && bySub[x.sub]) targets.push(bySub[x.sub]);
+    const a = last[x.id];
+    for (const t of targets) { t.total++; if (a) { t.tried++; t.got += a.got; t.of += a.of; } }
+  }
+  for (const t of [q, ...Object.values(bySub)]) t.pct = share(t.got, t.of);
+  const latest = list => list.filter(b => b.subject === subject && b.topic === topic && b.total).sort((a, b) => b.at - a.at)[0] || null;
+  const bl = latest(practice.blurts || []), fy = latest(practice.feynman || []);
+  const ps = (sessions || []).filter(s => s.subject === subject && (s.topics || []).includes(topic) && s.max > 0);
+  const papers = ps.length ? { n: ps.length, pct: Math.round(ps.reduce((a, s) => a + 100 * s.score / s.max, 0) / ps.length), last: Math.max(...ps.map(s => s.at)) } : null;
+  // one number: questions and papers count double, blurts and explanations once
+  const parts = [[q.pct, 2], [papers && papers.pct, 2], [bl && share(bl.hit, bl.total), 1], [fy && share(fy.hit, fy.total), 1]].filter(([v]) => v !== null && v !== undefined);
+  const w = parts.reduce((a, [, k]) => a + k, 0);
+  return { questions: q, subs: bySub, blurt: bl, feynman: fy, papers, score: w ? Math.round(parts.reduce((a, [v, k]) => a + v * k, 0) / w) : null, evidence: q.tried + (papers ? papers.n : 0) + (bl ? 1 : 0) + (fy ? 1 : 0) };
+}
+// Confidence is 1-4 (not yet, shaky, getting there, confident). Flags where it and your results disagree.
+function confidenceGap(conf, score, evidence) {
+  if (!conf || score === null || evidence < 2) return null;
+  if (conf >= 3 && score < 50) return "over";
+  if (conf <= 2 && score >= 75) return "under";
+  return null;
+}
+
+if (typeof module !== "undefined") module.exports = { subtopicOf, topicProgress, confidenceGap, practiceQuestions, topicCode, latestAttempts, topicMastery, nextQuestion, mockMinutes, buildMock, keyPointsFor, parsePointLines, matchPoints, plainness, weakestTopic, autoWords };
