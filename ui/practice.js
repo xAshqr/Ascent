@@ -594,8 +594,18 @@
   // clicking the subject you're already in takes you back to its page
   $("sideSubs").addEventListener("click", e => { const a = e.target.closest("[data-s]"); if (a && a.dataset.s === subject && location.hash.startsWith("#practice")) { if (!busy()) go("home"); } });
   window.Practice = {
-    show(id) {
+    show(id, m, t) {
       refreshBank();
+      // a link straight into a tool (from Today's plan): open it, then tidy the address
+      if (m && MODES.includes(m)) {
+        if (busy()) { Study.setStatus("Finish or abandon what you're doing first."); }
+        else {
+          if (id && Study.graded().some(s => s.id === id)) subject = id;
+          started = true; tab = "tools"; go(m, t || "", ""); sidebar();
+          history.replaceState(null, "", "#practice/" + encodeURIComponent(subject));
+          return;
+        }
+      }
       if (id && id !== subject && Study.graded().some(s => s.id === id)) {
         if (busy()) { Study.setStatus("Finish or abandon what you're doing first."); location.hash = "#practice/" + encodeURIComponent(subject); return; }
         subject = id; topic = ""; mode = "home"; tab = "tools";
@@ -622,5 +632,5 @@
     },
   };
   // the lobby may have loaded before this script did: catch up
-  if (Study.S) { Study.render(); if ($("v-practice").classList.contains("on")) Practice.show(decodeURIComponent(location.hash.split("/")[1] || "")); }
+  if (Study.S) { Study.render(); if ($("v-practice").classList.contains("on")) { const [, a, m, t] = location.hash.split("/"); Practice.show(decodeURIComponent(a || ""), m, t === undefined ? undefined : decodeURIComponent(t)); } }
 })();

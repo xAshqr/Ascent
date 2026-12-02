@@ -165,3 +165,28 @@ test("plan: a Geography test hidden in a task description is picked up", () => {
   assert.strictEqual(geo.need, "required");
   assert.match(geo.reasons.join(" "), /summative test in 4 days/);
 });
+
+test("plan: practice counts as studying, and weak topics steer the block", () => {
+  const recent = { attempts: [{ q: "math:calculus:1", got: 0, of: 4, at: NOW - 3600e3 }, { q: "math:calculus:2", got: 1, of: 4, at: NOW - 3600e3 }], blurts: [], feynman: [], own: [], confidence: {} };
+  const S = planState({ practice: recent });
+  S.profile.subjects[0].topics = ["Number and algebra", "Calculus"];
+  assert.ok(NOW - L.lastStudied(S, S.profile.subjects[0]) < 2 * 3600e3, "questions today count as studying math");
+  const w = L.weakTopics(S, S.profile.subjects[0]);
+  assert.strictEqual(w[0].topic, "Calculus"); assert.match(w[0].why, /13%/);
+  S.practice.confidence["math|Number and algebra"] = 2;
+  assert.strictEqual(L.weakTopics(S, S.profile.subjects[0]).length, 2);
+  const p = L.planDay(S, { events: [] }, NOW, { subjects: 3 });
+  const m = p.blocks.find(b => b.subject === "math");
+  assert.deepStrictEqual(m.action, { mode: "questions", topic: "Calculus" });
+  assert.strictEqual(L.planLink(m), "study.html#practice/math/questions/Calculus");
+});
+
+test("plan: a test sends you to a mock", () => {
+  const p = L.planDay(planState(), { events: [{ uid: "t", title: "Physics HL: Unit test kinematics", utc_ms: NOW + 2 * DAY }] }, NOW);
+  assert.strictEqual(p.blocks[0].action.mode, "mock");
+});
+
+test("underscore titles like y12_AIHL_Quiz_KN are tests, and a Math quiz counts", () => {
+  const e = { title: "y12_AIHL_Quiz_KN" };
+  assert.ok(L.isTestEvent(e)); assert.strictEqual(L.testKind(e, "math"), "summative");
+});

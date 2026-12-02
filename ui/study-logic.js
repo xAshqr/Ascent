@@ -109,8 +109,10 @@ const TEST_WORDS = /\b(test|quiz|exam|mock|assessment|unit test|ia deadline|summ
 // "test on Friday", "there will be a quiz", "summative assessment: ...". A passing mention
 // ("this helps for the test") doesn't count.
 const ANNOUNCE = /\b(test|quiz|exam|assessment|mock)\s+(on|is|will be|next|this|in class|date|:)|\b(there will be|we will have|we'll have|you will have|you'll have|we have|upcoming|prepare for)\s+(a|an|the|our)?\s*(summative|formative|short|unit|end[- ]of[- ]unit|vocab(ulary)?)?\s*(test|quiz|exam|assessment)\b|\b(summative|formative)\s+(test|quiz|assessment|task)\b|\b(test|quiz|exam)\s+(next|this)\s+(week|monday|tuesday|wednesday|thursday|friday)\b/i;
+// "y12_AIHL_Quiz_KN": underscores join words, so treat them as spaces
+const titleOf = e => String(e.title || "").replace(/_/g, " ");
 function isTestEvent(e) {
-  if (TEST_WORDS.test(e.title || "")) return true;
+  if (TEST_WORDS.test(titleOf(e))) return true;
   return ANNOUNCE.test(String(e.description || ""));
 }
 // A date written in the description ("test on 25/11", "Test: 3 December", "quiz Nov 28"):
@@ -133,7 +135,7 @@ function testDateFrom(text, around) {
 
 // One exception: in Math, quizzes count (summative).
 function testKind(e, subject) {
-  const t = (e.title || "") + " " + (e.description || "");
+  const t = titleOf(e) + " " + (e.description || "");
   if (/\bformative\b/i.test(t)) return "formative";
   if (/\bsummative\b/i.test(t)) return "summative";
   if (subject === "math" && /\bquiz/i.test(t)) return "summative";
@@ -142,8 +144,34 @@ function testKind(e, subject) {
   return "summative"; // a plain "test": safer to treat it as one that counts
 }
 
+// Practice (questions, blurts, explanations) per topic, from the Study lobby's Practice section.
+function slugTopic(t) { return String(t).toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
+function attemptSubject(S, a) {
+  if (!a.q.startsWith("own:")) return a.q.split(":")[0];
+  const o = (S.practice?.own || []).find(x => x.id === a.q); return o ? o.subject : null;
+}
+function attemptTopicSlug(S, a) {
+  if (!a.q.startsWith("own:")) return a.q.split(":")[1];
+  const o = (S.practice?.own || []).find(x => x.id === a.q); return o ? slugTopic(o.topic) : null;
+}
+// Topics that need work: a low practice score (2+ questions tried, under 50%) or rated Not yet / Shaky.
+function weakTopics(S, sub) {
+  const pr = S.practice || {}, out = [], latest = {};
+  for (const a of pr.attempts || []) if (attemptSubject(S, a) === sub.id && (!latest[a.q] || a.at >= latest[a.q].at)) latest[a.q] = a;
+  for (const t of sub.topics || []) {
+    const slug = slugTopic(t), got = Object.values(latest).filter(a => attemptTopicSlug(S, a) === slug);
+    const of = got.reduce((n, a) => n + a.of, 0), pct = of ? Math.round(100 * got.reduce((n, a) => n + a.got, 0) / of) : null;
+    const conf = (pr.confidence || {})[sub.id + "|" + t] || 0;
+    if (got.length >= 2 && pct < 50) out.push({ topic: t, why: `${pct}% on practice questions`, pct, conf });
+    else if (conf && conf <= 2) out.push({ topic: t, why: `you rated it ${conf === 1 ? "Not yet" : "Shaky"}`, pct, conf });
+  }
+  return out.sort((a, b) => (a.pct ?? 101) - (b.pct ?? 101) || a.conf - b.conf);
+}
+
 function lastStudied(S, sub) {
   let last = 0;
+  for (const a of S.practice?.attempts || []) if (a.at > last && attemptSubject(S, a) === sub.id) last = a.at;
+  for (const b of [...(S.practice?.blurts || []), ...(S.practice?.feynman || [])]) if (b.subject === sub.id && b.at > last) last = b.at;
   for (const s of S.sessions) if (s.subject === sub.id && s.at > last) last = s.at;
   const cardSub = {}; for (const c of S.cards) cardSub[c.id] = c.subject;
   for (const l of S.revlog || []) if (cardSub[l.c] === sub.id && l.at > last) last = l.at;
@@ -156,7 +184,7 @@ function lastStudied(S, sub) {
 // Which of your subjects a calendar item is about ("Physics HL: Unit test" -> physics)
 function eventSubject(e, subjects) {
   if (typeof sortResource !== "function") return null;
-  return sortResource({ title: e.title, from: "", url: e.url || "" }, subjects, {}).subject;
+  return sortResource({ title: titleOf(e), from: "", url: e.url || "" }, subjects, {}).subject;
 }
 
 function planDay(S, cal, now, opts = {}) {
@@ -165,7 +193,7 @@ function planDay(S, cal, now, opts = {}) {
   const today = localDateKey(now), yesterday = localDateKey(now - DAY);
   const yest = S.activity.studied?.[yesterday] || {};
   const tests = (cal?.events || []).filter(e => isTestEvent(e))
-    .map(e => ({ e, at: (!TEST_WORDS.test(e.title || "") && testDateFrom(e.description, dueOf(e).at.getTime())) || dueOf(e).at.getTime() }))
+    .map(e => ({ e, at: (!TEST_WORDS.test(titleOf(e)) && testDateFrom(e.description, dueOf(e).at.getTime())) || dueOf(e).at.getTime() }))
     .filter(x => x.at > now - 3600e3 && x.at - now < 15 * DAY)
     .map(x => ({ ...x, subject: eventSubject(x.e, subjects) }))
     .map(x => ({ ...x, kind: testKind(x.e, x.subject), days: Math.max(0, Math.round((dayStartLocal(x.at) - dayStartLocal(now)) / DAY)) }));
@@ -189,10 +217,13 @@ function planDay(S, cal, now, opts = {}) {
     else { score += (7 - r.grade) * 5; if (r.grade <= 4) reasons.push(`your lowest peaks (${r.grade})`); }
     const stale = Object.keys(ts).filter(k => ts[k].state === "stale");
     score += Math.min(3, stale.length) * 4;
+    const weak = weakTopics(S, sub);
+    score += Math.min(3, weak.length) * 4;
+    if (weak.length && reasons.length < 2) reasons.push(weak.length === 1 ? `${weak[0].topic} needs work` : `${weak.length} weak topics`);
     const cards = due.filter(c => c.subject === sub.id).length;
     score += Math.min(10, cards / 3);
     if (yest[sub.id] && !(test && test.days <= 3)) score -= 15; // interleave: rotate subjects day to day
-    return { sub, score, reasons, test, stale, rank: r, ts };
+    return { sub, score, reasons, test, stale, weak, rank: r, ts };
   }).sort((a, b) => b.score - a.score);
 
   const cardMin = due.length ? Math.min(20, Math.max(10, Math.ceil(due.length * 0.5 / 5) * 5)) : 0;
@@ -201,22 +232,32 @@ function planDay(S, cal, now, opts = {}) {
   const blocks = picks.map(p => {
     const paper = S.resources.find(x => x.subject === p.sub.id && x.kind === "paper" && !(x.attempts || []).length);
     const fresh = Object.keys(p.ts).find(k => p.ts[k].state === "new");
-    let focus;
-    if (p.test) focus = TEST_WORDS.test(p.test.e.title)
-      ? `Prepare for "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}": practice questions on its topics${paper ? `, or ${paper.title}` : ""}`
-      : `Prepare for the ${p.test.kind} test mentioned in "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}"${paper ? `; try ${paper.title}` : ""}`;
-    else if (p.stale.length) focus = `Re-check ${p.stale[0]} with practice questions`;
-    else if (p.rank.placement) focus = paper ? `Ranked session: ${paper.title}` : "A ranked past paper to set your peak";
-    else if (fresh) focus = `Practice questions on ${fresh}`;
-    else focus = paper ? `Past paper: ${paper.title}` : "Mixed practice questions, then check against the mark scheme";
+    // what to do, and where in the Study lobby to do it (retrieval practice, never re-reading)
+    let focus, action = { mode: "home" };
+    if (p.test) {
+      focus = TEST_WORDS.test(titleOf(p.test.e))
+        ? `Prepare for "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}": a timed mock on its topics${paper ? `, or ${paper.title}` : ""}`
+        : `Prepare for the ${p.test.kind} test mentioned in "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}"${paper ? `; try ${paper.title}` : ""}`;
+      action = { mode: "mock" };
+    }
+    else if (p.weak.length) { focus = `Questions on ${p.weak[0].topic} (${p.weak[0].why}), then blurt it`; action = { mode: "questions", topic: p.weak[0].topic }; }
+    else if (p.stale.length) { focus = `Re-check ${p.stale[0]} with practice questions`; action = { mode: "questions", topic: p.stale[0] }; }
+    else if (p.rank.placement) { focus = paper ? `Ranked session: ${paper.title}` : "A ranked mock to set your peak"; action = paper ? { mode: "home" } : { mode: "mock" }; }
+    else if (fresh) { focus = `Practice questions on ${fresh}`; action = { mode: "questions", topic: fresh }; }
+    else { focus = paper ? `Past paper: ${paper.title}` : "Mixed practice questions, then check against the mark scheme"; action = { mode: "questions", topic: "" }; }
     const need = p.test && p.test.kind === "summative" ? "required" : p.test ? "recommended" : "";
-    return { subject: p.sub.id, name: p.sub.name, minutes: each, focus, need, reasons: p.reasons.slice(0, 2), resource: paper || null, done: !!(S.activity.studied?.[today] || {})[p.sub.id] };
+    return { subject: p.sub.id, name: p.sub.name, minutes: each, focus, need, reasons: p.reasons.slice(0, 2), resource: paper || null, action, done: !!(S.activity.studied?.[today] || {})[p.sub.id] };
   });
   return { minutes: cardMin + each * blocks.length, cards: { due: due.length, minutes: cardMin, done: !!(S.activity.studied?.[today] || {}).cards }, blocks };
 }
 function dayStartLocal(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
 
-if (typeof module !== "undefined") Object.assign(module.exports, { planDay, lastStudied, testKind, isTestEvent, testDateFrom });
+// The Study lobby page that starts a plan block: study.html#practice/<subject>/<mode>/<topic>
+function planLink(b) {
+  const a = b.action || { mode: "home" };
+  return "study.html#practice/" + encodeURIComponent(b.subject) + (a.mode && a.mode !== "home" ? "/" + a.mode + (a.topic ? "/" + encodeURIComponent(a.topic) : "") : "");
+}
+if (typeof module !== "undefined") Object.assign(module.exports, { planDay, lastStudied, testKind, isTestEvent, testDateFrom, weakTopics, planLink });
 
 // Where a calendar item should open: its own link (ManageBac task, Classroom assignment), else
 // the first link in its description, else that site's task list.

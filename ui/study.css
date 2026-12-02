@@ -380,3 +380,23 @@ aside.side .status { overflow-wrap: anywhere; display: -webkit-box; -webkit-line
 .subrow .sn { color: var(--ink); }
 @media (max-width: 900px) { .psum { grid-template-columns: 1fr; } .thead { grid-template-columns: 16px 1fr; } .thead .conf, .thead .perf { grid-column: 2; } .subrow { grid-template-columns: 1fr; } }
 .app { background: linear-gradient(90deg, #080a0d 236px, transparent 236px); } @media (max-width: 760px) { .app { background: none; } }
+
+/* ---- today's plan in the lobby ---- */
+.planhead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.planhead h2 { margin: 0; }
+.why-plan { margin-left: auto; font-size: 13px; color: var(--scree); position: relative; }
+.why-plan summary { cursor: pointer; }
+.why-plan .wp { position: absolute; right: 0; top: 24px; z-index: 10; width: min(440px, 80vw); padding: 14px 16px; background: var(--paper); border-radius: 12px; box-shadow: 0 0 0 1px var(--line), 0 12px 30px rgba(0,0,0,.4); color: var(--ink); }
+.why-plan .wp p { margin: 0 0 8px; } .why-plan .wp ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--scree); }
+.why-plan[open] { z-index: 10; }
+.lplan { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.pcard { display: grid; gap: 6px; align-content: start; padding: 14px 16px; border-radius: 14px; background: var(--paper); box-shadow: 0 0 0 1px var(--line); }
+.pcard.done { opacity: .5; }
+.ptop { display: flex; align-items: center; gap: 8px; } .ptop .pmin { margin-left: auto; font-size: 13px; color: var(--scree); }
+.pname { font-weight: 600; text-decoration: none; } .pname:hover { text-decoration: underline; }
+.need { font-size: 11px; padding: 1px 7px; border-radius: 6px; } .need.required { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--accent); } .need.recommended { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.pwhy { font-size: 13px; color: var(--warn); } .pwhy.good { color: var(--good); }
+.pfocus { font-size: 14px; }
+.pacts { display: flex; align-items: center; gap: 8px; margin-top: 6px; } .pacts .btn { text-decoration: none; }
+.tick { margin-left: auto; font-size: 13px; color: var(--scree); display: inline-flex; gap: 6px; align-items: center; } .tick input { width: auto; }
+.duesoon { margin: 22px 0 8px; }

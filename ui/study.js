@@ -29,14 +29,14 @@
 
   // ---------- routing ----------
   function route() {
-    const [h, arg] = location.hash.slice(1).split("/");
+    const [h, arg, pmode, ptopic] = location.hash.slice(1).split("/");
     const v = VIEWS.includes(h) ? h : "lobby";
     for (const x of VIEWS) $("v-" + x).classList.toggle("on", x === v);
     // pages reached from inside another one keep that one highlighted
     const tab = { log: "practice", decks: "review" }[v] || v;
     document.querySelectorAll("aside.side a[data-v]:not([data-s])").forEach(a => a.dataset.v === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
     if (v === "review") startReview();
-    if (v === "practice" && window.Practice) Practice.show(arg && decodeURIComponent(arg));
+    if (v === "practice" && window.Practice) Practice.show(arg && decodeURIComponent(arg), pmode, ptopic === undefined ? undefined : decodeURIComponent(ptopic));
     else if (window.Practice) Practice.sidebar();
   }
   addEventListener("hashchange", route);
@@ -81,14 +81,15 @@
     $("unlock").hidden = !wk.complete;
     if (wk.complete) $("unlock").textContent = "Week done. Weekend unlocked" + (S.profile.weekendPlan ? ": " + S.profile.weekendPlan : ".");
 
-    const tasks = lobbyTasks(S, CAL, now);
-    const drill = tasks.length < 3 && window.Practice ? Practice.drillTask() : null;
-    if (drill) tasks.push(drill);
+    renderPlan(now);
+    // the plan covers what to study; this list is just deadlines in the next two days
+    const tasks = lobbyTasks(S, CAL, now).filter(t => t.kind === "deadline");
+    $("dueHead").hidden = !tasks.length;
     $("tasks").innerHTML = tasks.length ? tasks.map((t, i) => {
       const href = t.href ? esc(t.href) : t.go ? "#" + t.go : "#lobby";
       const go = t.kind === "deadline" ? (t.href ? "Open" : "") : t.kind === "review" || t.kind === "drill" ? "Start" : "Log it";
       return `<a class="task ${t.kind}" href="${href}" ${t.href ? 'target="_blank"' : ""} data-i="${i}"><span><b>${esc(t.title)}</b><span class="d">${esc(t.detail)}</span></span><span class="go">${go}</span></a>`;
-    }).join("") : `<div class="calm">Nothing pressing today. ${wk.complete ? "Enjoy the weekend." : "A ranked session or some new cards keeps the week moving."}</div>`;
+    }).join("") : "";
     $("tasks").querySelectorAll("a.task").forEach(a => a.addEventListener("click", () => {
       const t = tasks[+a.dataset.i];
       if (t.drill) { Practice.open("questions", t.drill.subject, t.drill.topic); return; }
@@ -108,6 +109,30 @@
         const link = eventLink(e, feeds[e.feed]);
         return link ? `<a class="${late ? "late" : ""}" href="${esc(link)}" target="_blank">${inner}</a>` : `<div class="${late ? "late" : ""}">${inner}</div>`;
       }).join("") : `<div class="calm" style="display:block">Nothing due in the next 7 days.</div>`;
+  }
+
+  // Today's plan: the same plan as the new-tab page, ticked off in the same place
+  function renderPlan(now) {
+    let p; try { p = planDay(S, CAL, now); } catch (err) { $("lobPlan").innerHTML = ""; return; }
+    const left = (p.cards.done ? 0 : p.cards.minutes) + p.blocks.filter(b => !b.done).reduce((n, b) => n + b.minutes, 0);
+    $("planTotal").textContent = left ? `${p.minutes} min, ${left} to go` : `${p.minutes} min, all done`;
+    const tick = (key, done, min) => `<label class="tick"><input type="checkbox" data-done="${esc(key)}" data-min="${min}" ${done ? "checked" : ""}> Done</label>`;
+    const cards = p.cards.minutes ? `<div class="pcard cards ${p.cards.done ? "done" : ""}"><div class="ptop"><b>Flashcards</b><span class="pmin">${p.cards.minutes} min</span></div>
+      <div class="pwhy good">${p.cards.due} due today</div><div class="pfocus">Warm up first: quick recall gets you going.</div>
+      <div class="pacts"><a class="btn sm" href="#review">Start</a>${tick("cards", p.cards.done, p.cards.minutes)}</div></div>` : "";
+    $("lobPlan").innerHTML = cards + p.blocks.map(b => `<div class="pcard ${b.done ? "done" : ""}">
+      <div class="ptop"><a class="pname" href="#practice/${esc(encodeURIComponent(b.subject))}">${esc(b.name)}</a>${b.need ? `<span class="need ${b.need}">${b.need === "required" ? "Required" : "Recommended"}</span>` : ""}<span class="pmin">${b.minutes} min</span></div>
+      <div class="pwhy">${esc(b.reasons.join(", ") || "keeps it fresh")}</div>
+      <div class="pfocus">${esc(b.focus)}</div>
+      <div class="pacts"><a class="btn sm" href="${esc(planLink(b).replace("study.html", ""))}">Start</a>${b.resource ? `<a class="btn ghost sm" href="${esc(b.resource.url)}" target="_blank">Open paper</a>` : ""}${tick(b.subject, b.done, b.minutes)}</div></div>`).join("")
+      || `<div class="calm">Nothing planned. Add your subjects in Settings.</div>`;
+    $("lobPlan").querySelectorAll("[data-done]").forEach(cb => cb.onchange = () => {
+      const day = localDateKey(Date.now());
+      S.activity.studied = S.activity.studied || {};
+      const t = S.activity.studied[day] = S.activity.studied[day] || {};
+      if (cb.checked) t[cb.dataset.done] = +cb.dataset.min || 1; else delete t[cb.dataset.done];
+      save(); renderLobby();
+    });
   }
 
   // Each subject is a peak, as tall as its grade. Placement subjects are dashed outlines.

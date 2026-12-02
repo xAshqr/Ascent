@@ -118,7 +118,7 @@ footer a { color: var(--muted); }
   </div>
 
   <section id="planSection" hidden>
-    <div class="week-head"><h2>Today's plan</h2><span class="range" id="planTotal"></span><span class="spacer"></span><a class="manage" href="study.html#setup">Change</a></div>
+    <div class="week-head"><h2>Today's plan</h2><span class="range" id="planTotal"></span><span class="spacer"></span><a class="manage" href="study.html#lobby">Why these?</a><a class="manage" href="study.html#setup">Change</a></div>
     <div class="plan" id="plan"></div>
   </section>
 
@@ -208,7 +208,7 @@ async function loadPlan() {
   try {
     const d = (await invoke("study_load")).data;
     if (!d || !d.profile) { document.getElementById("planSection").hidden = true; return; }
-    STUDY = { profile: d.profile, sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [], raw: d };
+    STUDY = { profile: d.profile, sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [], practice: d.practice || {}, raw: d };
     if (!CAL) { try { CAL = await invoke("calendar_data"); } catch {} }
     drawPlan();
   } catch { document.getElementById("planSection").hidden = true; }
@@ -223,10 +223,10 @@ function drawPlan() {
     <div class="why" style="color:var(--good)">${p.cards.due} due today</div><div class="focus">Warm up first: quick recall gets you going.</div>
     <div class="acts"><a href="study.html#review">Start review</a>${tick("cards", p.cards.done)}</div></div>` : "";
   document.getElementById("plan").innerHTML = cards + p.blocks.map(b => `<div class="pblock ${b.done ? "done" : ""}">
-    <div class="top"><b>${esc(b.name)}</b>${b.need ? `<span class="need ${b.need}">${b.need === "required" ? "Required" : "Recommended"}</span>` : ""}<span class="min">${b.minutes} min</span></div>
+    <div class="top"><b><a href="study.html#practice/${esc(encodeURIComponent(b.subject))}" style="color:inherit;text-decoration:none">${esc(b.name)}</a></b>${b.need ? `<span class="need ${b.need}">${b.need === "required" ? "Required" : "Recommended"}</span>` : ""}<span class="min">${b.minutes} min</span></div>
     <div class="why">${esc(b.reasons.join(", ") || "keeps it fresh")}</div>
     <div class="focus">${esc(b.focus)}</div>
-    <div class="acts">${b.resource ? `<a href="${esc(b.resource.url)}">Open paper</a>` : `<a href="study.html#resources">Resources</a>`}${tick(b.subject, b.done)}</div></div>`).join("") +
+    <div class="acts"><a href="${esc(planLink(b))}">Start</a>${b.resource ? `<a href="${esc(b.resource.url)}">Open paper</a>` : ""}${tick(b.subject, b.done)}</div></div>`).join("") +
     (p.blocks.length > 1 ? `` : "");
   document.querySelectorAll("[data-done]").forEach(cb => cb.onchange = () => markStudied(cb.dataset.done, cb.checked, cb.dataset.done === "cards" ? p.cards.minutes : (p.blocks.find(b => b.subject === cb.dataset.done) || {}).minutes));
 }
