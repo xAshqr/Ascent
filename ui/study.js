@@ -5,7 +5,7 @@
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-  const VIEWS = ["lobby", "resources", "review", "log", "decks", "setup"];
+  const VIEWS = ["lobby", "resources", "practice", "review", "log", "decks", "setup"];
   const GRADES = ["", "A", "B", "C", "D", "E"];
   const DEFAULT_TIERS = { 7: "Matterhorn", 6: "Eiger", 5: "Pilatus", 4: "Rigi", 3: "Jura", 2: "Base camp", 1: "Base camp" };
   const KINDS = { paper: "Past paper", markscheme: "Mark scheme", notes: "Notes", video: "Video", link: "Other" };
@@ -19,7 +19,7 @@
     saveTimer = setTimeout(async () => {
       try {
         await invoke("study_save", { data: { version: 3, profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources,
-          revlog: S.revlog, classMap: S.classMap, classesConfirmed: S.classesConfirmed, classes: S.classes, pending: S.pending, dismissed: S.dismissed, lastSync: S.lastSync } });
+          revlog: S.revlog, classMap: S.classMap, classesConfirmed: S.classesConfirmed, classes: S.classes, pending: S.pending, dismissed: S.dismissed, lastSync: S.lastSync, practice: S.practice } });
         setStatus("Saved on this Mac");
         saveTimer = null;
       } catch (err) { setStatus("Couldn't save: " + err, true); }
@@ -33,6 +33,7 @@
     for (const x of VIEWS) $("v-" + x).classList.toggle("on", x === v);
     document.querySelectorAll("nav.views a").forEach(a => a.dataset.v === v ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
     if (v === "review") startReview();
+    if (v === "practice" && window.Practice) Practice.show();
   }
   addEventListener("hashchange", route);
 
@@ -54,6 +55,7 @@
     renderLobby(); renderResources(); renderLogTopics(); renderLogResources(); renderHistory(); renderCardTopics(); renderDeck(); renderReviewCount();
     if (!setupDirty) renderSetup();
     renderClasses();
+    if (window.Practice) Practice.render();
     const n = INBOX.length + S.pending.length; $("inboxBadge").hidden = !n; $("inboxBadge").textContent = n;
   }
 
@@ -76,13 +78,16 @@
     if (wk.complete) $("unlock").textContent = "Week done. Weekend unlocked" + (S.profile.weekendPlan ? ": " + S.profile.weekendPlan : ".");
 
     const tasks = lobbyTasks(S, CAL, now);
+    const drill = tasks.length < 3 && window.Practice ? Practice.drillTask() : null;
+    if (drill) tasks.push(drill);
     $("tasks").innerHTML = tasks.length ? tasks.map((t, i) => {
       const href = t.href ? esc(t.href) : t.go ? "#" + t.go : "#lobby";
-      const go = t.kind === "deadline" ? (t.href ? "Open" : "") : t.kind === "review" ? "Start" : "Log it";
+      const go = t.kind === "deadline" ? (t.href ? "Open" : "") : t.kind === "review" || t.kind === "drill" ? "Start" : "Log it";
       return `<a class="task ${t.kind}" href="${href}" ${t.href ? 'target="_blank"' : ""} data-i="${i}"><span><b>${esc(t.title)}</b><span class="d">${esc(t.detail)}</span></span><span class="go">${go}</span></a>`;
     }).join("") : `<div class="calm">Nothing pressing today. ${wk.complete ? "Enjoy the weekend." : "A ranked session or some new cards keeps the week moving."}</div>`;
     $("tasks").querySelectorAll("a.task").forEach(a => a.addEventListener("click", () => {
       const t = tasks[+a.dataset.i];
+      if (t.drill) { Practice.open("questions", t.drill.subject, t.drill.topic); return; }
       if (t.subject) { $("lSub").value = t.subject; renderLogTopics(); renderLogResources(); if (t.res) { $("lRes").value = t.res; pickLogResource(); } }
     }));
 
@@ -599,7 +604,7 @@
     $("impText").value = "";
   });
   $("exportBtn").addEventListener("click", async () => {
-    const data = JSON.stringify({ exported: new Date().toISOString(), profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources }, null, 2);
+    const data = JSON.stringify({ exported: new Date().toISOString(), profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources, practice: S.practice }, null, 2);
     try { await navigator.clipboard.writeText(data); msg($("xMsg"), `Copied ${S.sessions.length} sessions, ${S.cards.length} cards and ${S.resources.length} resources.`); }
     catch (err) { msg($("xMsg"), "Couldn't copy: " + err, true); }
   });
@@ -667,6 +672,23 @@
     };
   }
 
+  // What practice.js needs from this page
+  window.Study = {
+    get S() { return S; }, save, render, setStatus, msg, esc, uid, subjects, graded, subName,
+    // new flashcards, skipping any already in the deck; returns how many were added
+    addCards(list) {
+      let n = 0;
+      for (const c of list) {
+        if (!c.front || !c.back || S.cards.some(x => x.subject === c.subject && x.front === c.front)) continue;
+        S.cards.push({ id: uid(), subject: c.subject, topic: c.topic || "", front: c.front, back: c.back, state: "new", due: Date.now(), reps: 0, lapses: 0, flagged: false, created: Date.now() + n });
+        n++;
+      }
+      if (n) { save(); renderDeck(); renderReviewCount(); renderLobby(); }
+      return n;
+    },
+    logSession(s) { s.id = uid(); S.sessions.push(s); save(); render(); return s; },
+  };
+
   // ---------- boot ----------
   async function boot() {
     try {
@@ -677,7 +699,8 @@
     try { loaded = await invoke("study_load"); } catch (err) { setStatus("Couldn't load your study data: " + err, true); return; }
     const d = loaded.data || {};
     S = { profile: d.profile || starterProfile(), sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [],
-      classMap: d.classMap || {}, classesConfirmed: d.classesConfirmed || [], classes: d.classes || [], pending: d.pending || [], dismissed: d.dismissed || [], lastSync: d.lastSync || 0 };
+      classMap: d.classMap || {}, classesConfirmed: d.classesConfirmed || [], classes: d.classes || [], pending: d.pending || [], dismissed: d.dismissed || [], lastSync: d.lastSync || 0,
+      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [] }, d.practice || {}) };
     fillEmptyTopics();
     S.cards.forEach(c => migrateCard(c, Date.now()));
     INBOX = loaded.inbox || [];

@@ -13,6 +13,7 @@
     <nav class="views" aria-label="Study sections">
       <a href="#lobby" data-v="lobby">Lobby</a>
       <a href="#resources" data-v="resources">Resources<span class="badge" id="inboxBadge" hidden></span></a>
+      <a href="#practice" data-v="practice">Practice</a>
       <a href="#review" data-v="review">Review<span class="badge" id="dueBadge" hidden></span></a>
       <a href="#log" data-v="log">Log session</a>
       <a href="#decks" data-v="decks">Decks</a>
@@ -77,6 +78,59 @@
         <div id="resList"></div>
       </div>
     </div>
+  </section>
+
+  <!-- PRACTICE -->
+  <section class="view" id="v-practice">
+    <div class="pr-top">
+      <div class="seg" role="group" aria-label="Practice mode" id="prModes">
+        <button type="button" data-m="questions" aria-pressed="true">Questions</button>
+        <button type="button" data-m="mock" aria-pressed="false">Mock exam</button>
+        <button type="button" data-m="blurt" aria-pressed="false">Blurt</button>
+        <button type="button" data-m="feynman" aria-pressed="false">Feynman</button>
+      </div>
+      <label class="f pr-pick">Subject<select id="prSub"></select></label>
+      <label class="f pr-pick" id="prTopicWrap">Topic<select id="prTopic"></select></label>
+    </div>
+    <p class="small muted pr-about" id="prAbout"></p>
+
+    <!-- questions -->
+    <div class="pr-mode" id="pm-questions">
+      <div class="mastery" id="prMastery"></div>
+      <div id="prQ"></div>
+      <details class="panel" id="prOwn">
+        <summary style="cursor:pointer;font-weight:600">Add your own question</summary>
+        <p class="small muted">Questions from class or your own, for any subject and topic. One mark point per line, each worth one mark.</p>
+        <label class="f">Question<textarea id="oText" placeholder="Explain why…"></textarea></label>
+        <label class="f" style="margin-top:10px">Mark scheme, one mark per line<textarea id="oPoints" placeholder="A1 states…&#10;R1 because…"></textarea></label>
+        <div class="row" style="margin-top:8px"><button class="btn" type="button" id="oAdd">Add to the bank</button><span class="msg" id="oMsg"></span></div>
+      </details>
+    </div>
+
+    <!-- mock exam -->
+    <div class="pr-mode" id="pm-mock">
+      <div id="mkBody"></div>
+      <div id="mkPast"></div>
+    </div>
+
+    <!-- blurt -->
+    <div class="pr-mode" id="pm-blurt">
+      <div id="blBody"></div>
+      <div id="blPast"></div>
+    </div>
+
+    <!-- feynman -->
+    <div class="pr-mode" id="pm-feynman">
+      <div id="fyBody"></div>
+      <div id="fyPast"></div>
+    </div>
+
+    <details class="panel pr-points" id="prPoints">
+      <summary style="cursor:pointer;font-weight:600">Key points for this topic</summary>
+      <p class="small muted">What Blurt and Feynman check you against. One per line, as <code>cue | point</code>. Saving your own list replaces the built-in one for this topic.</p>
+      <textarea id="ptText" style="min-height:160px"></textarea>
+      <div class="row" style="margin-top:8px"><button class="btn" type="button" id="ptSave">Save key points</button><button class="btn ghost" type="button" id="ptReset">Use the built-in list</button><span class="msg" id="ptMsg"></span></div>
+    </details>
   </section>
 
   <!-- REVIEW -->
@@ -237,6 +291,9 @@
 <script src="fsrs.js"></script>
 <script src="study-logic.js"></script>
 <script src="study.js"></script>
+<script src="practice-bank.js"></script>
+<script src="practice-logic.js"></script>
+<script src="practice.js"></script>
 
 </body>
 </html>
