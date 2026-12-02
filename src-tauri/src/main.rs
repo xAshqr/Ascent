@@ -9,6 +9,7 @@ mod calendar;
 mod capture;
 mod commands;
 mod favicon;
+mod gate;
 mod geometry;
 mod guard;
 mod icons;
@@ -421,6 +422,7 @@ fn short_title(url: &str) -> String {
         _ if url.contains("calendars.html") => "Calendars".into(),
         _ if url.contains("study.html") => "Study".into(),
         _ if url.contains("private.html") => "Private tab".into(),
+        _ if url.contains("gate.html") => "Gate".into(),
         _ => "New tab".into(),
     }
 }
@@ -653,6 +655,10 @@ fn apply_theme(app: &AppHandle) {
 // ---------- start ----------
 
 fn main() {
+    // the gate's watchdog, or a second copy of Ascent: these stop here
+    if gate::early_start() {
+        return;
+    }
     tauri::Builder::default()
         .setup(|app| {
             let handle = app.handle().clone();
@@ -702,6 +708,7 @@ fn main() {
                 school_page: Mutex::new(None),
                 update: Mutex::new(UpdateState::default()),
             });
+            handle.manage(gate::Gate::load(&handle.path().app_data_dir()?));
             let calendar_handle = handle.clone();
             std::thread::spawn(move || calendar_loop(calendar_handle));
             {
@@ -772,11 +779,26 @@ fn main() {
                 show_panel(&handle, &url);
             }
 
+            // the gate: closes games until today's plan is done (gate.rs)
+            gate::start(&handle);
+            if gate::launched_at_login() {
+                // started with Windows: straight into the Study lobby, before anything else
+                let _ = window.maximize();
+                let _ = window.set_focus();
+                open_app_page(&handle, "study.html");
+            }
+
             let resize_handle = handle.clone();
-            window.on_window_event(move |event| {
-                if let WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } = event {
+            window.on_window_event(move |event| match event {
+                WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     refresh(&resize_handle);
                 }
+                WindowEvent::CloseRequested { api, .. } => {
+                    if !gate::may_quit(&resize_handle) {
+                        api.prevent_close();
+                    }
+                }
+                _ => {}
             });
             Ok(())
         })
@@ -814,7 +836,12 @@ fn main() {
             study::classroom_resources,
             sync::sync_state,
             sync::sync_http,
-            updates::update_action
+            updates::update_action,
+            gate::gate_state,
+            gate::gate_plan,
+            gate::gate_rules,
+            gate::gate_cancel_pending,
+            gate::gate_unlock
         ])
         .run(tauri::generate_context!())
         .expect("error while running Ascent");

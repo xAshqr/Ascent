@@ -19,7 +19,8 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .hide_others()
         .show_all()
         .separator()
-        .quit()
+        // not the built-in Quit: the gate decides whether Ascent may close (gate.rs)
+        .item(&item("quit", "Quit Ascent", "CmdOrCtrl+Q")?)
         .build()?;
     let file = SubmenuBuilder::new(app, "File")
         .item(&item("new_tab", "New Tab", "CmdOrCtrl+T")?)
@@ -159,6 +160,11 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
     app.on_menu_event(|app, event| {
         let id = event.id().as_ref().to_string();
         match id.as_str() {
+            "quit" => {
+                if gate::may_quit(app) {
+                    app.exit(0);
+                }
+            }
             "new_tab" => {
                 let _ = open_tab(app, WebviewUrl::App(START_PAGE.into()));
                 focus_address(app);

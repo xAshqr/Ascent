@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gate</title>
+<style>
+/* The gate: games stay closed until today's plan is done. */
+:root {
+  --bg: #eef0ee; --surface: #ffffff; --ink: #15191d; --muted: #5a636d; --line: #d6dad6; --accent: #d52b1e; --good: #2c7a4b; --warn: #b4610e;
+  --body: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  --display: "SF Pro Display", -apple-system, "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #101316; --surface: #191d21; --ink: #e7eaec; --muted: #9aa3ad; --line: #2b3136; --accent: #ff5747; --good: #5fc48d; --warn: #f0a24f; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--body); }
+main { max-width: 760px; margin: 0 auto; padding: 8vh 16px 48px; display: grid; gap: 28px; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1 { font: 600 34px/1.15 var(--display); margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+h2 { font-size: 12px; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); margin: 0 0 12px; font-weight: 600; }
+p { margin: 0; }
+.muted { color: var(--muted); }
+.hero { display: grid; grid-template-columns: auto 1fr; gap: 18px; align-items: center; }
+.hero svg { width: 56px; height: 56px; color: var(--accent); }
+.hero.open svg { color: var(--good); }
+.hero p { color: var(--muted); font-size: 16px; margin-top: 6px; }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; display: grid; gap: 12px; }
+.left { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.left li { display: flex; gap: 10px; align-items: center; font-size: 16px; }
+.left li::before { content: ""; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--accent); flex: none; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.btn { font: 600 14px var(--body); border-radius: 8px; padding: 9px 16px; cursor: pointer; border: 1px solid var(--accent); background: var(--accent); color: #fff; text-decoration: none; display: inline-block; }
+.btn.ghost { background: none; color: var(--ink); border-color: var(--line); }
+.btn:disabled { opacity: .5; cursor: default; }
+.timer { font: 300 56px/1 var(--display); font-variant-numeric: tabular-nums; }
+.sentence { font: 600 16px/1.4 var(--body); padding: 10px 12px; border-left: 3px solid var(--accent); background: var(--bg); border-radius: 6px; user-select: none; -webkit-user-select: none; }
+textarea { width: 100%; min-height: 70px; font: 16px/1.4 var(--body); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); resize: vertical; }
+.err { color: var(--accent); font-size: 14px; min-height: 1em; }
+label.opt { display: flex; gap: 10px; align-items: flex-start; font-size: 15px; }
+label.opt input { margin-top: 4px; }
+.days { display: flex; gap: 6px; flex-wrap: wrap; }
+.days label { border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; font-size: 14px; display: flex; gap: 6px; align-items: center; }
+input[type=text] { width: 100%; font: 15px var(--body); padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.pending { border-left: 3px solid var(--warn); padding: 8px 12px; background: var(--bg); border-radius: 6px; font-size: 14px; }
+small { color: var(--muted); font-size: 13px; }
+details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="hero" id="hero">
+    <svg viewBox="0 0 48 48" aria-hidden="true" id="icon"></svg>
+    <div><h1 id="title">Checking…</h1><p id="why"></p></div>
+  </div>
+
+  <section id="leftSection" hidden>
+    <h2>Still to do today</h2>
+    <div class="card">
+      <ul class="left" id="left"></ul>
+      <div class="row">
+        <a class="btn" href="study.html">Study lobby</a>
+        <a class="btn ghost" href="start.html">Today's plan on the home page</a>
+      </div>
+      <small>Tick each block off as you finish it. When they're all done, your games and Discord open again for the rest of the day.</small>
+    </div>
+  </section>
+
+  <section id="unlockSection" hidden>
+    <h2>Emergency unlock</h2>
+    <div class="card" id="unlockCard"></div>
+  </section>
+
+  <section>
+    <details id="rulesBox">
+      <summary>What's blocked, and rest days</summary>
+      <div class="card" style="margin-top:12px">
+        <label class="opt"><input type="checkbox" id="enabled"> <span><b>Gate on</b><br><small>Turning it off takes 24 hours.</small></span></label>
+        <div id="groups" style="display:grid;gap:8px"></div>
+        <div>
+          <b style="font-size:14px">Other apps</b> <small>process names, comma separated, e.g. Fortnite.exe</small>
+          <input type="text" id="custom" placeholder="Fortnite.exe, osu!.exe">
+        </div>
+        <div>
+          <b style="font-size:14px">Rest days</b> <small>up to two a week, no gate on these days</small>
+          <div class="days" id="days"></div>
+        </div>
+        <div id="pending"></div>
+        <div class="row"><button class="btn" id="save">Save</button><span class="err" id="rulesMsg"></span></div>
+        <small>Blocking more, or removing a rest day, applies right away. Blocking less, adding a rest day or turning the gate off waits 24 hours, so it can't be done in a weak moment.</small>
+      </div>
+    </details>
+  </section>
+
+  <footer class="muted" style="font-size:13px" id="foot"></footer>
+</main>
+<script src="syllabus.js"></script>
+<script src="fsrs.js"></script>
+<script src="study-logic.js"></script>
+<script>
+const { invoke } = window.__TAURI__.core;
+const gEl = id => document.getElementById(id);
+const gEsc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const LOCK_SVG = '<rect x="10" y="21" width="28" height="21" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 21v-6a8 8 0 0 1 16 0v6" fill="none" stroke="currentColor" stroke-width="3"/>';
+const OPEN_SVG = '<rect x="10" y="21" width="28" height="21" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 21v-6a8 8 0 0 1 15.5-2.8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>';
+const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+let G = null, clockOffset = 0, ticker = null, rulesDrawn = false;
+
+// Work out today's plan here too, so the gate knows it even if the home page wasn't opened.
+async function reportPlan() {
+  try {
+    const d = (await invoke("study_load")).data;
+    if (!d || !d.profile) return;
+    let cal = null; try { cal = await invoke("calendar_data"); } catch {}
+    const S = { profile: d.profile, sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [], practice: d.practice || {} };
+    const p = planDay(S, cal, Date.now());
+    draw(await invoke("gate_plan", { day: localDateKey(Date.now()), items: gatePlanItems(p) }));
+  } catch {}
+}
+
+async function load() { draw(await invoke("gate_state")); }
+
+function draw(g) {
+  if (!g) return;
+  G = g; clockOffset = g.unlock.now - Date.now();
+  const st = g.status, locked = st.locked;
+  gEl("hero").className = "hero" + (locked ? "" : " open");
+  gEl("icon").innerHTML = locked ? LOCK_SVG : OPEN_SVG;
+  gEl("title").textContent = !g.rules.enabled ? "The gate is off" : locked ? "Games are locked" : "Games are open";
+  gEl("why").textContent = st.why;
+  document.title = locked ? "Locked" : "Gate";
+  gEl("leftSection").hidden = !locked;
+  gEl("left").innerHTML = st.left.length ? st.left.map(n => `<li>${gEsc(n)}</li>`).join("") : `<li>${gEsc(st.why)}</li>`;
+  gEl("unlockSection").hidden = !locked;
+  drawUnlock();
+  if (!rulesDrawn) drawRules();
+  drawPending();
+  gEl("foot").textContent = `Emergency unlocks in the last 7 days: ${g.skipsThisWeek}.` + (g.platform === "windows" ? " Ascent starts with Windows and can't be closed while games are locked." : "");
+}
+
+// ---- emergency unlock: 15 minutes on this page without switching away, then type the sentence ----
+function remaining() { return G.unlock.started ? G.unlock.started + G.unlock.waitMs - (Date.now() + clockOffset) : null; }
+function fmt(ms) { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`; }
+function drawUnlock(note) {
+  clearInterval(ticker);
+  const card = gEl("unlockCard");
+  if (!G.status.locked) { card.innerHTML = ""; return; }
+  const left = remaining();
+  if (left === null) {
+    card.innerHTML = `<p>For real emergencies: friends waiting, or a day you truly can't study.</p>
+      <p class="muted">You have to stay on this page for ${Math.round(G.unlock.waitMs / 60000)} minutes. Switching to another tab or app starts it over. Then you type a sentence by hand. Every unlock is counted.</p>
+      ${note ? `<p class="err">${gEsc(note)}</p>` : ""}
+      <div class="row"><button class="btn ghost" id="startUnlock">Start the ${Math.round(G.unlock.waitMs / 60000)}-minute wait</button></div>`;
+    gEl("startUnlock").onclick = async () => { try { draw(await invoke("gate_unlock", { step: "start" })); } catch (e) { drawUnlock(String(e)); } };
+  } else if (left > 0) {
+    card.innerHTML = `<div class="timer" id="timer">${fmt(left)}</div>
+      <p class="muted">Stay on this page. Switching away starts it over. Or use the time to just start studying.</p>
+      <div class="row"><button class="btn ghost" id="cancelUnlock">Never mind</button><a class="btn" href="study.html" id="goStudy">Study instead</a></div>`;
+    gEl("cancelUnlock").onclick = async () => draw(await invoke("gate_unlock", { step: "cancel" }));
+    gEl("goStudy").onclick = () => invoke("gate_unlock", { step: "cancel" });
+    ticker = setInterval(() => { const l = remaining(); if (l <= 0) drawUnlock(); else gEl("timer").textContent = fmt(l); }, 500);
+  } else {
+    card.innerHTML = `<p>Type this exactly, by hand:</p>
+      <div class="sentence">${gEsc(G.unlock.sentence)}</div>
+      <textarea id="typed" autocomplete="off" spellcheck="false" placeholder="Type it here"></textarea>
+      <div class="row"><button class="btn" id="finishUnlock">Unlock for today</button><span class="err" id="unlockErr"></span></div>`;
+    const t = gEl("typed");
+    for (const ev of ["paste", "drop", "contextmenu"]) t.addEventListener(ev, e => { e.preventDefault(); gEl("unlockErr").textContent = "No pasting. Type it."; });
+    gEl("finishUnlock").onclick = async () => {
+      try { draw(await invoke("gate_unlock", { step: "finish", text: t.value })); }
+      catch (e) { gEl("unlockErr").textContent = String(e); }
+    };
+  }
+}
+async function switchedAway() {
+  if (G && G.status.locked && G.unlock.started) {
+    try { G = await invoke("gate_unlock", { step: "reset" }); } catch {}
+    draw(G); drawUnlock("You switched away, so the wait started over.");
+  }
+}
+window.addEventListener("blur", switchedAway);
+document.addEventListener("visibilitychange", () => { if (document.hidden) switchedAway(); else load(); });
+
+// ---- rules ----
+function drawRules() {
+  rulesDrawn = true;
+  const r = G.rules;
+  gEl("enabled").checked = r.enabled;
+  gEl("groups").innerHTML = G.groups.map(g => `<label class="opt"><input type="checkbox" data-group="${gEsc(g.id)}" ${r.groups.includes(g.id) ? "checked" : ""}> <span>${gEsc(g.name)}</span></label>`).join("");
+  gEl("custom").value = r.custom.join(", ");
+  gEl("days").innerHTML = WEEKDAYS.map((d, i) => `<label><input type="checkbox" data-day="${i}" ${r.rest_days.includes(i) ? "checked" : ""}> ${d}</label>`).join("");
+}
+function drawPending() {
+  const p = G.pending;
+  if (!p) { gEl("pending").innerHTML = ""; return; }
+  const when = new Date(p.at).toLocaleString(undefined, { weekday: "long", hour: "numeric", minute: "2-digit" });
+  const what = [];
+  if (G.rules.enabled && !p.rules.enabled) what.push("the gate turns off");
+  const dropped = G.rules.groups.filter(x => !p.rules.groups.includes(x)).map(x => (G.groups.find(g => g.id === x) || { name: x }).name.split(":")[0]);
+  if (dropped.length) what.push("stops blocking " + dropped.join(", "));
+  const newRest = p.rules.rest_days.filter(d => !G.rules.rest_days.includes(d)).map(d => WEEKDAYS[d]);
+  if (newRest.length) what.push("adds rest day " + newRest.join(", "));
+  if (!what.length) what.push("your other changes apply");
+  gEl("pending").innerHTML = `<div class="pending">On ${gEsc(when)}: ${gEsc(what.join("; "))}. <button class="btn ghost" id="cancelPending" style="padding:3px 10px;margin-left:6px">Cancel</button></div>`;
+  gEl("cancelPending").onclick = async () => { draw(await invoke("gate_cancel_pending")); rulesDrawn = false; drawRules(); };
+}
+gEl("save").onclick = async () => {
+  const rules = {
+    enabled: gEl("enabled").checked,
+    groups: [...document.querySelectorAll("[data-group]")].filter(c => c.checked).map(c => c.dataset.group),
+    custom: gEl("custom").value.split(",").map(s => s.trim()).filter(Boolean),
+    rest_days: [...document.querySelectorAll("[data-day]")].filter(c => c.checked).map(c => +c.dataset.day),
+  };
+  try {
+    const g = await invoke("gate_rules", { rules });
+    draw(g);
+    gEl("rulesMsg").textContent = g.pending ? "Saved. Looser rules wait 24 hours." : "Saved.";
+    rulesDrawn = false; drawRules();
+  } catch (e) { gEl("rulesMsg").textContent = String(e); }
+};
+
+window.__TAURI__.event.listen("gate", load);
+load().then(reportPlan);
+</script>
+</body>
+</html>

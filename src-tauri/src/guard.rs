@@ -18,6 +18,10 @@ pub(crate) fn block_reason(app: &AppHandle, tab: Option<u32>, url: &Url) -> Opti
         return None;
     }
     let host = url.host_str()?;
+    // locked by the gate: no "open anyway" for these
+    if gate::blocks_site(app, host) {
+        return Some("gate");
+    }
     let st = app.state::<AppState>();
     if st.allowed.lock().unwrap().contains(host) {
         return None;

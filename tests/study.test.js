@@ -103,6 +103,16 @@ test("plan: yesterday's subjects rotate out unless a test is close (interleaving
   assert.ok(p.blocks.some(b => b.subject === "french"));
 });
 
+test("plan: ticking a block off doesn't reshuffle today's plan (the gate relies on this)", () => {
+  const S = planState({ sessions: ["math", "physics", "french"].flatMap(s => [ses(s, 70, 3), ses(s, 70, 4)]) });
+  const before = L.planDay(S, { events: [] }, NOW).blocks.map(b => b.subject);
+  S.activity.studied = { [L.localDateKey(NOW)]: { [before[0]]: 45 } };
+  S.sessions.push({ ...ses(before[0], 80, 0), at: NOW - 3600e3 });
+  const after = L.planDay(S, { events: [] }, NOW);
+  assert.deepStrictEqual(after.blocks.map(b => b.subject), before);
+  assert.ok(after.blocks[0].done);
+});
+
 test("summative or formative: from the wording", () => {
   assert.strictEqual(L.testKind({ title: "Physics: Unit test kinematics" }), "summative");
   assert.strictEqual(L.testKind({ title: "Vocab quiz" }), "formative");

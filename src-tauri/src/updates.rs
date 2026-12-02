@@ -48,7 +48,8 @@ fn emit(app: &AppHandle, s: &UpdateState) {
 
 /// Asks GitHub for new commits. Quietly does nothing in development builds or without git.
 pub(crate) fn check(app: &AppHandle) {
-    if BUILT_FROM.is_empty() || cfg!(debug_assertions) {
+    // On Windows Ascent is installed from GitHub Actions, not built from a local copy of the code
+    if BUILT_FROM.is_empty() || cfg!(debug_assertions) || cfg!(windows) {
         return;
     }
     if git(&["fetch", "--quiet", "origin", "main"]).is_err() {

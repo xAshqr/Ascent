@@ -142,6 +142,7 @@
   // Today's plan: the same plan as the new-tab page, ticked off in the same place
   function renderPlan(now) {
     let p; try { p = planDay(S, CAL, now); } catch (err) { $("lobPlan").innerHTML = ""; return; }
+    invoke("gate_plan", { day: localDateKey(now), items: gatePlanItems(p) }).catch(() => {});
     const left = (p.cards.done ? 0 : p.cards.minutes) + p.blocks.filter(b => !b.done).reduce((n, b) => n + b.minutes, 0);
     $("planTotal").textContent = left ? `${p.minutes} min, ${left} to go` : `${p.minutes} min, all done`;
     const tick = (key, done, min) => `<label class="tick"><input type="checkbox" data-done="${esc(key)}" data-min="${min}" ${done ? "checked" : ""}> Done</label>`;

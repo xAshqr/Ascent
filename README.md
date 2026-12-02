@@ -15,6 +15,31 @@ Builds Ascent.app and copies it to Applications. Run this again after each updat
 
 **Updates:** a few seconds after Ascent starts (and every 6 hours), it checks GitHub for changes newer than the build you're running. If there are, an **Update (N)** button appears in the toolbar; hover it to see what's new. Clicking it runs `git pull && npm run install-app` in the background (log in `update.log` in the data folder), then the button turns into **Restart to update**.
 
+## Install on Windows
+
+Every push to `main` builds a Windows installer (`.github/workflows/windows.yml`) and puts it on the [windows release](https://github.com/xAshqr/Ascent/releases/tag/windows). On the PC, download `Ascent_0.1.0_x64-setup.exe` there and run it. It installs for your user, no admin needed. For a newer version, download and run the installer again (the Update button is Mac-only for now).
+
+To bring your Study lobby across, turn on sync on both devices (Study lobby → Setup → Sync across devices). Plan blocks ticked off on the Mac then count for the gate on the PC too.
+
+## The gate
+
+Games stay closed until today's plan is done. While any block of today's plan (on the home page and in the Study lobby) is left, Ascent closes these apps as soon as they open, and blocks their sites in every workspace:
+
+- Riot Games: League, Valorant, Runeterra and the Riot Client (Vanguard keeps running)
+- Minecraft, Lunar Client and other Minecraft launchers, including Minecraft running on Java
+- Discord, the app and discord.com
+- Roblox, the player and roblox.com (Studio isn't blocked)
+- Other browsers: Edge, Chrome, Firefox, Opera, Brave, Vivaldi
+
+Steam, Wallpaper Engine and Spotifast aren't touched. Tick off each plan block as you finish it; studying a different subject than planned counts too, but planned flashcards have to be done. The first plan shown each day is the one that counts, so it can't be swapped for an easier one.
+
+- **Rules** are on the Gate page (`gate.html`; the lock link next to Today's plan). Blocking more or removing a rest day applies at once. Blocking less, adding a rest day (two at most) or turning the gate off waits 24 hours.
+- **Emergency unlock:** stay on the Gate page for 15 minutes without switching away, then type the sentence by hand (no pasting). It opens everything for the rest of the day and is counted.
+- **On Windows** the gate is on by default. Ascent starts when you log in, straight into the Study lobby, and while games are locked it can't be closed (the window minimises instead). If it's ended in Task Manager, a small watchdog opens it again. Opening Ascent a second time brings the running one to the front.
+- **On the Mac** the gate starts off; turn it on from the Gate page.
+
+Settings are in `gate.json` in the data folder.
+
 ## Develop
 
 `npm run dev` runs it from Terminal with live reload and log output.

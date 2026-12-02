@@ -168,15 +168,17 @@ function weakTopics(S, sub) {
   return out.sort((a, b) => (a.pct ?? 101) - (b.pct ?? 101) || a.conf - b.conf);
 }
 
-function lastStudied(S, sub) {
+// before (optional): ignore anything from then on, so today's work doesn't reshuffle today's plan
+function lastStudied(S, sub, before = Infinity) {
   let last = 0;
-  for (const a of S.practice?.attempts || []) if (a.at > last && attemptSubject(S, a) === sub.id) last = a.at;
-  for (const b of [...(S.practice?.blurts || []), ...(S.practice?.feynman || [])]) if (b.subject === sub.id && b.at > last) last = b.at;
-  for (const s of S.sessions) if (s.subject === sub.id && s.at > last) last = s.at;
+  const upd = at => { if (at > last && at < before) last = at; };
+  for (const a of S.practice?.attempts || []) if (attemptSubject(S, a) === sub.id) upd(a.at);
+  for (const b of [...(S.practice?.blurts || []), ...(S.practice?.feynman || [])]) if (b.subject === sub.id) upd(b.at);
+  for (const s of S.sessions) if (s.subject === sub.id) upd(s.at);
   const cardSub = {}; for (const c of S.cards) cardSub[c.id] = c.subject;
-  for (const l of S.revlog || []) if (cardSub[l.c] === sub.id && l.at > last) last = l.at;
+  for (const l of S.revlog || []) if (cardSub[l.c] === sub.id) upd(l.at);
   for (const [day, subs] of Object.entries(S.activity.studied || {})) {
-    if (subs[sub.id]) { const [y, m, d] = day.split("-").map(Number); last = Math.max(last, new Date(y, m - 1, d, 18).getTime()); }
+    if (subs[sub.id]) { const [y, m, d] = day.split("-").map(Number); upd(new Date(y, m - 1, d, 18).getTime()); }
   }
   return last;
 }
@@ -210,7 +212,7 @@ function planDay(S, cal, now, opts = {}) {
       else score += 30 * (1 - test.days / 15) + (test.days <= 1 ? 15 : 0);
       reasons.push(`${test.kind} test ${when}`);
     }
-    const last = lastStudied(S, sub), gap = last ? Math.floor((now - last) / DAY) : null;
+    const last = lastStudied(S, sub, dayStartLocal(now)), gap = last ? Math.floor((now - last) / DAY) : null;
     if (gap === null) { score += 35; reasons.push("not studied yet"); }
     else { score += Math.min(10, gap) * 4; if (gap >= 3) reasons.push(`not studied for ${gap} days`); }
     if (r.placement) { score += 12; }
@@ -266,12 +268,17 @@ function upcomingTests(cal, subjects, now, days = 30) {
     .sort((a, b) => a.at - b.at);
 }
 
+// What the gate (gate.rs) needs from today's plan: one item per block, flashcards as "cards"
+function gatePlanItems(p) {
+  return [...(p.cards.minutes ? [{ key: "cards", name: "Flashcards" }] : []), ...p.blocks.map(b => ({ key: b.subject, name: b.name }))];
+}
+
 // The Study lobby page that starts a plan block: study.html#practice/<subject>/<mode>/<topic>
 function planLink(b) {
   const a = b.action || { mode: "home" };
   return "study.html#practice/" + encodeURIComponent(b.subject) + (a.mode && a.mode !== "home" ? "/" + a.mode + (a.topic ? "/" + encodeURIComponent(a.topic) : "") : "");
 }
-if (typeof module !== "undefined") Object.assign(module.exports, { upcomingTests, planDay, lastStudied, testKind, isTestEvent, testDateFrom, weakTopics, planLink });
+if (typeof module !== "undefined") Object.assign(module.exports, { upcomingTests, planDay, gatePlanItems, lastStudied, testKind, isTestEvent, testDateFrom, weakTopics, planLink });
 
 // Where a calendar item should open: its own link (ManageBac task, Classroom assignment), else
 // the first link in its description, else that site's task list.
