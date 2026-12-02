@@ -337,3 +337,4 @@ aside.side .status { margin: 0; padding: 0 10px; font-size: 12px; }
 .tt { display: grid; gap: 2px; } .tt b { font-weight: 500; font-size: 17px; } .tt span { color: var(--scree); font-size: 14px; }
 .crumb select { width: auto; min-width: 220px; margin-left: auto; }
 .soon .calm a { display: inline; padding: 0; border: 0; text-decoration: underline; }
+aside.side .status { overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }

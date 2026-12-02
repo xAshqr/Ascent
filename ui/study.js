@@ -328,7 +328,13 @@
       S.lastSync = Date.now(); save(); render();
       setStatus(filed || waiting ? `Classroom: ${filed} filed${waiting ? `, ${waiting} to check` : ""}` : "Classroom: nothing new");
     } catch (err) {
-      if (manual || !/no Classroom script/.test(String(err))) setStatus("Classroom: " + err, true);
+      // Never show the script link (it holds your token). A network blip isn't worth a red error:
+      // say it quietly and try again in a few minutes.
+      const text = String(err).replace(/https?:\/\/\S+/g, "").replace(/\s+/g, " ").trim();
+      if (/dns|resolve|connect|timed? ?out|network|offline|unreachable|nodename|servname/i.test(text)) {
+        setStatus(manual ? "Classroom: can't reach Google right now. Check your internet and try again." : "Classroom: offline, will try again in a few minutes");
+        clearTimeout(syncClassroom.retry); syncClassroom.retry = setTimeout(() => syncClassroom(false), 3 * 60000);
+      } else if (manual || !/no Classroom script/.test(text)) setStatus("Classroom: " + text.replace(/^Classroom:\s*/i, "").replace(/^:\s*/, "").slice(0, 140), true);
     }
     syncing = false;
   }
