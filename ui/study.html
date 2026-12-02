@@ -284,6 +284,23 @@
         <textarea id="impText" placeholder='{"exported": …}'></textarea>
         <div class="row" style="margin-top:8px"><button class="btn" id="impBtn" type="button">Import</button><span class="msg" id="impMsg"></span></div>
       </div>
+      <div class="panel" id="syncPanel">
+        <h2>Sync across devices</h2>
+        <p class="small muted" style="margin-top:0">Keeps your study data the same on this Mac, your PC and your iPhone, through your own free Supabase project. Set it up once (steps in <code>supabase/README.md</code>), then sign in here on each device.</p>
+        <div class="grid2">
+          <label class="f">Project URL<input id="syUrl" placeholder="https://abcd1234.supabase.co" autocomplete="off" spellcheck="false"></label>
+          <label class="f">Publishable (anon) key<input id="syKey" placeholder="sb_publishable_… or eyJ…" autocomplete="off" spellcheck="false"></label>
+          <label class="f">Email<input id="syEmail" type="email" autocomplete="username"></label>
+          <label class="f">Password<input id="syPass" type="password" autocomplete="current-password"></label>
+        </div>
+        <div class="row" style="margin-top:8px">
+          <button class="btn red" id="syIn" type="button">Sign in</button>
+          <button class="btn ghost" id="syUp" type="button">Create account</button>
+          <button class="btn ghost" id="syNow" type="button" hidden>Sync now</button>
+          <button class="btn ghost" id="syOut" type="button" hidden>Sign out</button>
+          <span class="msg" id="syMsg"></span>
+        </div>
+      </div>
       <div class="panel">
         <h2>Backup</h2>
         <p class="small muted" style="margin-top:0">Everything saves on this Mac automatically, and the previous version is kept too. Copy it all as text for an extra backup.</p>
@@ -297,7 +314,10 @@
 <script src="syllabus.js"></script>
 <script src="fsrs.js"></script>
 <script src="study-logic.js"></script>
+<script src="sync-logic.js"></script>
+<script src="sync.js"></script>
 <script src="study.js"></script>
+<script src="sync-panel.js"></script>
 <script src="practice-bank.js"></script>
 <script src="subtopics.js"></script>
 <script src="practice-logic.js"></script>

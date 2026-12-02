@@ -19,6 +19,7 @@ mod protection;
 mod sheet;
 mod study;
 mod suggest;
+mod sync;
 mod tabs;
 mod updates;
 
@@ -811,6 +812,8 @@ fn main() {
             study::study_save,
             study::study_inbox_remove,
             study::classroom_resources,
+            sync::sync_state,
+            sync::sync_http,
             updates::update_action
         ])
         .run(tauri::generate_context!())

@@ -173,6 +173,8 @@ body.vertical #bar { top: 0; }
 <div class="divider" id="panelDiv"></div>
 <div id="toast" role="status"></div>
 
+<script src="sync-logic.js"></script>
+<script src="sync.js"></script>
 <script>
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -577,6 +579,13 @@ upd.onclick = () => {
 invoke("update_action", { action: "state" }).catch(() => {});
 listen("focus-address", () => { addr.focus(); addr.select(); });
 invoke("get_state").then(render);
+
+// ---- sync across devices (set up in the Study lobby: Setup → Sync). Runs here because this page is always open.
+(() => {
+  const loop = AscentCloud.startLoop(AscentCloud.appDoc, err => window.__TAURI__.event.emit("sync_status", err ? String(err.message || err) : "").catch(() => {}));
+  listen("sync_now", () => loop.now());
+  listen("study_changed", () => loop.soon());
+})();
 </script>
 </body>
 </html>

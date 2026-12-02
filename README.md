@@ -57,7 +57,11 @@ Appearance (light/dark/auto) and accent colour are in the View menu. Distraction
 
 ## Where data lives
 
-`~/Library/Application Support/com.adibnaufal.ascent/`: `store.json` (bookmarks, history, downloads, open tabs) and the phishing/malware lists.
+`~/Library/Application Support/com.adibnaufal.ascent/`: `store.json` (bookmarks, history, downloads, open tabs) and the phishing/malware lists. `study.json` is the Study lobby, `sync.json` this device's sync sign-in and bookkeeping.
+
+## Sync across devices
+
+Study data syncs between your Mac, PC and iPhone through your own free Supabase project. Setup steps: [supabase/README.md](supabase/README.md). In Ascent: Study lobby → Setup → Sync across devices.
 
 ## Protection
 

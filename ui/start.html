@@ -239,10 +239,12 @@ async function markStudied(key, on, minutes) {
   const today = fresh.activity.studied[day] = fresh.activity.studied[day] || {};
   if (on) today[key] = minutes || 1; else delete today[key];
   await invoke("study_save", { data: fresh });
+  window.__TAURI__.event.emit("study_changed").catch(() => {});
   await loadPlan();
 }
 loadPlan();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) loadPlan(); });
+window.__TAURI__.event.listen("study_synced", () => loadPlan());
 
 // ---- this week: deadlines from ManageBac, Classroom and other feeds ----
 let CAL = null, weekOffset = 0;

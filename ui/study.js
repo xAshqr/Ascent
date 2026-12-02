@@ -1,7 +1,7 @@
 // The Study lobby page: drawing, forms, saving. Needs syllabus.js, fsrs.js and study-logic.js first.
 (function () {
   const { invoke } = window.__TAURI__.core;
-  const { listen } = window.__TAURI__.event;
+  const { listen, emit } = window.__TAURI__.event;
   const $ = id => document.getElementById(id);
   const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -13,15 +13,43 @@
   let S = null, INBOX = [], CAL = null, resSubject = null, editingRes = null;
 
   // ---------- saving ----------
-  let saveTimer = null;
+  // BASE is the study data as this page last read or wrote it. If the file changed since (the home
+  // page ticked something, or sync brought changes from another device), the two are merged record
+  // by record before saving, so neither side's changes are lost.
+  let saveTimer = null, BASE = null;
+  const clone = d => JSON.parse(JSON.stringify(d));
+  const docOf = () => ({ version: 3, profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources,
+    revlog: S.revlog, classMap: S.classMap, classesConfirmed: S.classesConfirmed, classes: S.classes, pending: S.pending, dismissed: S.dismissed, lastSync: S.lastSync, practice: S.practice });
+  function fromDoc(d) {
+    return { profile: d.profile || starterProfile(), sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [],
+      classMap: d.classMap || {}, classesConfirmed: d.classesConfirmed || [], classes: d.classes || [], pending: d.pending || [], dismissed: d.dismissed || [], lastSync: d.lastSync || 0,
+      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [], confidence: {} }, d.practice || {}) };
+  }
+  function adopt(d) {
+    Object.assign(S, fromDoc(d));
+    if (!S.activity.reviews) S.activity.reviews = {};
+    fillEmptyTopics();
+    S.cards.forEach(c => migrateCard(c, Date.now()));
+  }
+  // merges in whatever changed in the file since BASE; true if anything did
+  function mergeFromDisk(disk) {
+    if (!disk || !BASE || AscentSync.hash(disk) === AscentSync.hash(BASE)) return false;
+    adopt(AscentSync.merge3(BASE, docOf(), disk));
+    return true;
+  }
   function save() {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       try {
-        await invoke("study_save", { data: { version: 3, profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources,
-          revlog: S.revlog, classMap: S.classMap, classesConfirmed: S.classesConfirmed, classes: S.classes, pending: S.pending, dismissed: S.dismissed, lastSync: S.lastSync, practice: S.practice } });
+        let merged = false;
+        try { merged = mergeFromDisk((await invoke("study_load")).data); } catch {}
+        const doc = docOf();
+        await invoke("study_save", { data: doc });
+        BASE = clone(doc);
         setStatus("Saved on this Mac");
         saveTimer = null;
+        if (merged) render();
+        emit("study_changed").catch(() => {});
       } catch (err) { setStatus("Couldn't save: " + err, true); }
     }, 250);
   }
@@ -738,13 +766,14 @@
     let loaded;
     try { loaded = await invoke("study_load"); } catch (err) { setStatus("Couldn't load your study data: " + err, true); return; }
     const d = loaded.data || {};
-    S = { profile: d.profile || starterProfile(), sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [],
-      classMap: d.classMap || {}, classesConfirmed: d.classesConfirmed || [], classes: d.classes || [], pending: d.pending || [], dismissed: d.dismissed || [], lastSync: d.lastSync || 0,
-      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [], confidence: {} }, d.practice || {}) };
+    S = fromDoc(d);
     fillEmptyTopics();
     S.cards.forEach(c => migrateCard(c, Date.now()));
+    // a new lobby counts as unchanged starter data, so data synced from another device replaces it
+    // (it isn't saved until you change something, so the starter subjects never get synced)
+    BASE = clone(loaded.data || docOf());
     INBOX = loaded.inbox || [];
-    if (!loaded.data) { save(); location.hash = location.hash || "#setup"; }
+    if (!loaded.data) location.hash = location.hash || "#setup";
     setStatus(loaded.data ? "Saved on this Mac" : "New lobby. Import your v0 data in Setup.");
     try { CAL = await invoke("calendar_data"); } catch {}
     route(); render();
@@ -765,6 +794,14 @@
     });
     listen("study_inbox", async () => { try { INBOX = (await invoke("study_load")).inbox || []; await autoSort(); render(); } catch {} });
     listen("calendar", async () => { try { CAL = await invoke("calendar_data"); renderLobby(); } catch {} });
+    // another device's changes arrived (sync runs in the main window)
+    listen("study_synced", async () => {
+      if (saveTimer) return; // the pending save merges them in
+      try {
+        const disk = (await invoke("study_load")).data;
+        if (mergeFromDisk(disk)) { BASE = clone(disk); render(); setStatus("Synced with your other devices"); }
+      } catch {}
+    });
   }
   boot();
 })();
