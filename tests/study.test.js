@@ -181,9 +181,9 @@ test("plan: practice counts as studying, and weak topics steer the block", () =>
   assert.strictEqual(L.planLink(m), "study.html#practice/math/questions/Calculus");
 });
 
-test("plan: a test sends you to a mock", () => {
+test("plan: a test sends you to its test prep", () => {
   const p = L.planDay(planState(), { events: [{ uid: "t", title: "Physics HL: Unit test kinematics", utc_ms: NOW + 2 * DAY }] }, NOW);
-  assert.strictEqual(p.blocks[0].action.mode, "mock");
+  assert.strictEqual(p.blocks[0].action.mode, "prep"); assert.strictEqual(p.blocks[0].action.topic, "t");
 });
 
 test("underscore titles like y12_AIHL_Quiz_KN are tests, and a Math quiz counts", () => {

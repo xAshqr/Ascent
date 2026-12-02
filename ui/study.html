@@ -34,7 +34,7 @@
     </div>
     <div class="lobby">
       <div>
-        <div class="planhead"><h2>Today's plan</h2><span class="small muted num" id="planTotal"></span><details class="why-plan"><summary>How is this picked?</summary><div class="wp">
+        <div class="planhead"><h2>Today's plan</h2><span class="small muted num" id="planTotal"></span><button type="button" class="btn red sm" id="prepOpen">Study for a test</button><details class="why-plan"><summary>How is this picked?</summary><div class="wp">
           <p>Each subject gets a score, and the top ones make today's plan (set how many and how long in Settings):</p>
           <ul><li><b>Tests:</b> a summative test in the next two weeks counts most, more the closer it is. Formative ones count less.</li>
           <li><b>Spacing:</b> the longer since you studied a subject (questions, blurts, papers, flashcards), the higher it goes.</li>
@@ -118,6 +118,9 @@
       <div id="blBody"></div>
       <div id="blPast"></div>
     </div>
+
+    <!-- study for a test -->
+    <div class="pr-mode" id="pm-prep"><div id="prepBody"></div></div>
 
     <!-- feynman -->
     <div class="pr-mode" id="pm-feynman">

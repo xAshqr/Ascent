@@ -172,4 +172,98 @@ function confidenceGap(conf, score, evidence) {
   return null;
 }
 
-if (typeof module !== "undefined") module.exports = { subtopicOf, topicProgress, confidenceGap, practiceQuestions, topicCode, latestAttempts, topicMastery, nextQuestion, mockMinutes, buildMock, keyPointsFor, parsePointLines, matchPoints, plainness, weakestTopic, autoWords };
+// ---------- test prep ----------
+// Which syllabus topics a test is about, from its title and description: topic codes ("A.2", "A1"),
+// subtopic codes ("A1.2"), or distinctive words from topic and subtopic names ("kinematics").
+function detectTestTopics(text, topics, subsMap) {
+  const t = pnorm(text), found = new Set();
+  const words = name => pnorm(name).replace(/^[a-z]?\d+(\.\d+)?\s+|^[a-z]\.\d+\s+/, "").split(/[^a-z0-9]+/).filter(w => w.length >= 6 && !STOP.has(w) && !/^(models?|theory|fundamentals|practice|introduction|approaches|physics|mathematics|computer|science|geography|french|english|programming)$/.test(w));
+  const has = w => new RegExp("(^|[^a-z0-9])" + w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?![a-z0-9])").test(t);
+  const code = name => (name.match(/^([A-E]\.?\d+(?:\.\d+)?)\s/i) || [])[1];
+  for (const topic of topics) {
+    const c = code(topic);
+    if (c && has(pnorm(c))) { found.add(topic); continue; }
+    if (words(topic).some(w => has(w) || has(w.replace(/s$/, "")))) { found.add(topic); continue; }
+    for (const [sub] of (subsMap && subsMap[topic]) || []) {
+      const sc = code(sub);
+      // a subtopic needs its code, or two of its words ("data representation"), not one shared word
+      if ((sc && has(pnorm(sc))) || words(sub).filter(has).length >= 2) { found.add(topic); break; }
+    }
+  }
+  return topics.filter(x => found.has(x));
+}
+
+// How much a topic needs work, 0-1, from your confidence (1-4) and results (0-100 or null).
+function topicNeed(conf, score) {
+  const c = conf ? (4 - conf) / 3 : 0.6, p = score === null || score === undefined ? 0.7 : (100 - score) / 100;
+  let n = 0.5 * c + 0.5 * p;
+  if ((score === null || score === undefined) && conf >= 3) n = Math.max(n, 0.35); // feels fine, never checked
+  return Math.round(n * 100) / 100;
+}
+const PREP_MIN = { feynman: 15, questions: 20, blurt: 10 };
+// The first thing to do on a topic, and why.
+function firstTool(conf, score) {
+  if ((conf && conf <= 2) || (score !== null && score !== undefined && score < 40))
+    return ["feynman", conf && conf <= 2 ? `You rated it ${conf === 1 ? "Not yet" : "Shaky"}: explain it simply first to find the gaps` : `${score}% so far: rebuild the idea before more questions`];
+  if (score === null || score === undefined) return ["questions", "No scores yet: find out where you stand"];
+  if (score < 70) return ["questions", `${score}% so far: practise until it sticks`];
+  return ["blurt", `Already ${score}%: a quick recall check is enough`];
+}
+
+// A timeline from now until the test. topics: [{ topic, conf, score }]. Sessions run each day before
+// the test (at most 7, spread out), each `minutes` long. Weak topics come first and come back after a
+// gap (spacing); the last session is a timed mock on everything. Steps: { tool, topic, minutes, why }.
+function prepPlan({ now, testAt, topics, minutes = 60, cardsDue = 0 }) {
+  const day0 = new Date(now); day0.setHours(0, 0, 0, 0);
+  const testDay = new Date(testAt); testDay.setHours(0, 0, 0, 0);
+  const startToday = new Date(now).getHours() < 21 || testDay.getTime() === day0.getTime();
+  let days = [];
+  for (let d = new Date(day0.getTime() + (startToday ? 0 : 86400000)); d < testDay; d.setDate(d.getDate() + 1)) days.push(d.getTime());
+  if (!days.length) days = [day0.getTime()];               // the test is today: one session now
+  if (days.length > 7) { const k = (days.length - 1) / 6; days = Array.from({ length: 7 }, (_, i) => days[Math.round(days.length - 1 - (6 - i) * k)]); }
+  const ranked = topics.map(t => ({ ...t, need: topicNeed(t.conf, t.score) })).sort((a, b) => b.need - a.need);
+  const n = days.length, final = n >= 2;
+  const warm = cardsDue ? (cardsDue > 20 ? 10 : 5) : 0;
+  const sessions = days.map((d, i) => ({ day: d, minutes, steps: [], left: minutes }));
+  const put = (s, step) => { s.steps.push(step); s.left -= step.minutes; };
+  for (const s of sessions) if (warm) put(s, { tool: "cards", topic: "", minutes: warm, why: "Warm up with the flashcards due today" });
+  // the last session: a timed mock on all the test's topics
+  if (final) {
+    const s = sessions[n - 1], mock = Math.max(20, Math.min(60, s.left - (s.left >= 50 ? 15 : 0)));
+    put(s, { tool: "mock", topic: "", minutes: mock, why: "A timed run on everything, under test conditions" });
+  }
+  // first touch on every topic, weakest first; a second round after a gap for the weak ones
+  const work = n - (final ? 1 : 0) || 1, queue = [], later = [];
+  for (const t of ranked) {
+    const [tool, why] = firstTool(t.conf, t.score);
+    queue.push({ tool, topic: t.topic, minutes: PREP_MIN[tool], why, need: t.need });
+    if (tool === "feynman") queue.push({ tool: "questions", topic: t.topic, minutes: PREP_MIN.questions, why: "Then questions, while the explanation is fresh", need: t.need, same: true });
+    if (t.need >= 0.45 && n > 1) later.push({ tool: tool === "blurt" ? "questions" : "blurt", topic: t.topic, minutes: PREP_MIN.blurt, why: "Back again after a gap: can you still recall it?", need: t.need });
+  }
+  const dropped = [];
+  let si = 0;
+  const workSessions = sessions.slice(0, work);
+  for (const step of queue) {
+    while (si < workSessions.length && workSessions[si].left < step.minutes) si++;
+    if (si >= workSessions.length) { dropped.push(step.topic); continue; }
+    put(workSessions[si], step); step.at = si;
+  }
+  // re-tests go at least one session after the first touch, in any session with room (the final one too)
+  for (const step of later) {
+    const first = queue.find(q => q.topic === step.topic && q.at !== undefined);
+    if (!first) continue;
+    const s = sessions.slice(first.at + 1).find(x => x.left >= step.minutes);
+    if (s) put(s, step);
+  }
+  // spare time: more questions on the topics that need it most
+  let k = 0;
+  const extra = ranked.filter(t => t.need >= 0.3).length ? ranked.filter(t => t.need >= 0.3) : ranked.slice(0, 1);
+  for (const s of sessions) while (s.left >= 15 && extra.length && k < 50) {
+    const t = extra[k++ % extra.length];
+    put(s, { tool: "questions", topic: t.topic, minutes: Math.min(20, s.left), why: t.need >= 0.5 ? "Extra practice on a weak topic" : "More questions to make sure it holds" });
+  }
+  for (const s of sessions) delete s.left;
+  return { sessions, order: ranked, dropped: [...new Set(dropped)] };
+}
+
+if (typeof module !== "undefined") module.exports = { detectTestTopics, topicNeed, firstTool, prepPlan, subtopicOf, topicProgress, confidenceGap, practiceQuestions, topicCode, latestAttempts, topicMastery, nextQuestion, mockMinutes, buildMock, keyPointsFor, parsePointLines, matchPoints, plainness, weakestTopic, autoWords };

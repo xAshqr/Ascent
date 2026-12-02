@@ -709,7 +709,7 @@
 
   // What practice.js needs from this page
   window.Study = {
-    get S() { return S; }, save, render, setStatus, msg, esc, uid, subjects, graded, subName,
+    get S() { return S; }, get CAL() { return CAL; }, save, render, setStatus, msg, esc, uid, subjects, graded, subName,
     // new flashcards, skipping any already in the deck; returns how many were added
     addCards(list) {
       let n = 0;
@@ -726,6 +726,8 @@
     openReview(id) { $("rvSub").value = id; current = null; location.hash = "#review"; startReview(); renderReviewCount(); },
     logSession(s) { s.id = uid(); S.sessions.push(s); save(); render(); return s; },
   };
+
+  $("prepOpen").addEventListener("click", () => window.Practice && Practice.open("prep", null, ""));
 
   // ---------- boot ----------
   async function boot() {

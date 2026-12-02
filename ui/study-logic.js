@@ -238,7 +238,7 @@ function planDay(S, cal, now, opts = {}) {
       focus = TEST_WORDS.test(titleOf(p.test.e))
         ? `Prepare for "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}": a timed mock on its topics${paper ? `, or ${paper.title}` : ""}`
         : `Prepare for the ${p.test.kind} test mentioned in "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}"${paper ? `; try ${paper.title}` : ""}`;
-      action = { mode: "mock" };
+      action = { mode: "prep", topic: p.test.e.uid };
     }
     else if (p.weak.length) { focus = `Questions on ${p.weak[0].topic} (${p.weak[0].why}), then blurt it`; action = { mode: "questions", topic: p.weak[0].topic }; }
     else if (p.stale.length) { focus = `Re-check ${p.stale[0]} with practice questions`; action = { mode: "questions", topic: p.stale[0] }; }
@@ -252,12 +252,26 @@ function planDay(S, cal, now, opts = {}) {
 }
 function dayStartLocal(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
 
+// Tests coming up in the next `days` days, soonest first: { uid, title, at, subject, kind, days, description, url }
+function upcomingTests(cal, subjects, now, days = 30) {
+  const feeds = Object.fromEntries((cal?.feeds || []).map(f => [f.id, f]));
+  return (cal?.events || []).filter(e => isTestEvent(e) && !e.uid.startsWith("sheet:"))
+    .map(e => {
+      const d = dueOf(e), due = d.at.getTime(), fromText = !TEST_WORDS.test(titleOf(e)) && testDateFrom(e.description, due), at = fromText || due;
+      const subject = eventSubject(e, subjects);
+      return { uid: e.uid, title: e.title, at, allDay: d.allDay || !!fromText, subject, kind: testKind(e, subject), description: e.description || "", url: eventLink(e, feeds[e.feed]),
+        days: Math.max(0, Math.round((dayStartLocal(at) - dayStartLocal(now)) / DAY)) };
+    })
+    .filter(t => t.at > now - 3600e3 && t.at - now < days * DAY)
+    .sort((a, b) => a.at - b.at);
+}
+
 // The Study lobby page that starts a plan block: study.html#practice/<subject>/<mode>/<topic>
 function planLink(b) {
   const a = b.action || { mode: "home" };
   return "study.html#practice/" + encodeURIComponent(b.subject) + (a.mode && a.mode !== "home" ? "/" + a.mode + (a.topic ? "/" + encodeURIComponent(a.topic) : "") : "");
 }
-if (typeof module !== "undefined") Object.assign(module.exports, { planDay, lastStudied, testKind, isTestEvent, testDateFrom, weakTopics, planLink });
+if (typeof module !== "undefined") Object.assign(module.exports, { upcomingTests, planDay, lastStudied, testKind, isTestEvent, testDateFrom, weakTopics, planLink });
 
 // Where a calendar item should open: its own link (ManageBac task, Classroom assignment), else
 // the first link in its description, else that site's task list.

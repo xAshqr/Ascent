@@ -4,14 +4,15 @@
   const $ = id => document.getElementById(id);
   const esc = s => Study.esc(s);
   const P = () => Study.S.practice;
-  const MODES = ["questions", "mock", "blurt", "feynman"];
+  const MODES = ["questions", "mock", "blurt", "feynman", "prep"];
   const ABOUT = {
     questions: "Questions written for your syllabus, with mark schemes. Answer, then mark yourself point by point. Topics you score low on come up in Today.",
     mock: "A timed paper built from the bank. Pick topics and length, sit it in one go, then mark it. Ranked mocks move your peak.",
     blurt: "Pick a topic and a timer, then get everything you remember down as a mind map, with no notes. Then check it against the key points.",
     feynman: "Explain a topic in plain words, as if to a 12-year-old. Wherever you get stuck or reach for jargon is a gap. Check it against the key points.",
+    prep: "Pick a test. Ascent works out its topics, weighs how sure you feel against your results, and lays out what to do each day until then.",
   };
-  const NAMES = { questions: "Questions", mock: "Mock exam", blurt: "Blurt", feynman: "Explain it simply" };
+  const NAMES = { questions: "Questions", mock: "Mock exam", blurt: "Blurt", feynman: "Explain it simply", prep: "Study for a test" };
   let mode = "home", subject = null, topic = "";
   let all = [];                                   // bank + your own questions, with ids
   const subsOf = (sid, t) => (SUBTOPICS[sid] && SUBTOPICS[sid][t]) || [];
@@ -25,8 +26,9 @@
   // ---------- moving around: Practice home, then one activity for one topic ----------
   // something in progress that leaving would throw away
   const busy = () => (mode === "mock" && P().live && P().live.stage === "exam") || (mode === "blurt" && bl && bl.stage === "map");
-  let qsub = "";
+  let qsub = "", prepUid = "", backTo = "";
   function go(m, t, sub) {
+    if (m === "prep") { if (busy()) { Study.setStatus("Finish or abandon what you're doing first."); return; } mode = m; if ((t || "") !== prepUid) showAllT = false; prepUid = t || ""; backTo = ""; frame(); body(); scrollTo(0, 0); return; }
     if (busy() && m !== mode) { Study.setStatus("Finish or abandon what you're doing first."); return; }
     mode = m; if (t !== undefined) topic = t; qsub = sub || "";
     if (m === "questions") { cur = null; stage = "answer"; }
@@ -35,7 +37,11 @@
     if (m === "mock") mkPaper = null;
     frame(); body(); scrollTo(0, 0);
   }
-  $("prBack").addEventListener("click", () => go("home"));
+  $("prBack").addEventListener("click", () => {
+    if (backTo && mode !== "prep") { const u = backTo; backTo = ""; go("prep", u); }
+    else if (mode === "prep" && prepUid) go("prep", "");
+    else go("home");
+  });
   $("prTopicSel").addEventListener("change", () => go(mode, $("prTopicSel").value, ""));
   function lock() { $("prBack").disabled = busy(); }
   function ensureSubject() {
@@ -49,11 +55,11 @@
     for (const m of MODES) $("pm-" + m).hidden = m !== mode;
     if (!home) {
       $("prAbout").textContent = ABOUT[mode];
-      $("prBack").textContent = "← " + Study.subName(subject);
+      $("prBack").textContent = backTo && mode !== "prep" ? "← Test prep" : mode === "prep" && prepUid ? "← All tests" : "← " + Study.subName(subject);
       $("prWhere").innerHTML = `<b>${esc(NAMES[mode])}</b>${mode === "questions" && qsub ? ` <span class="muted">· ${esc(qsub)}</span>` : ""}`;
       const names = topicsOf(subject), sel = $("prTopicSel");
-      sel.hidden = mode === "mock";
-      if (mode !== "questions" && !topic) topic = names[0] || "";
+      sel.hidden = mode === "mock" || mode === "prep";
+      if (mode !== "questions" && mode !== "prep" && !topic) topic = names[0] || "";
       sel.innerHTML = (mode === "questions" ? `<option value="">All topics</option>` : "") + names.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
       sel.value = topic; sel.disabled = busy();
     }
@@ -67,6 +73,7 @@
     if (mode === "mock") drawMock();
     if (mode === "blurt") drawBlurt();
     if (mode === "feynman") drawFeynman();
+    if (mode === "prep") drawPrep();
     drawPast();
   }
   // ---------- the subject page: banner, tabs, then tools grouped as Practice, Learn, Review ----------
@@ -114,9 +121,10 @@
       <header class="hero">
         <div class="hero-row">
           <h1>${esc(sub.name)} <span>${esc(sub.level || "")}</span></h1>
+          <span class="row"><button type="button" class="btn red" id="prPrepBtn">Study for a test</button>
           <button type="button" class="goal" id="prGoal" title="Your peak now, and your target (click to change)">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20l7-12 4 6 3-4 4 10z"/></svg>
-            <span class="num">${r.placement ? "–" : r.grade}</span><span class="arr">›</span><span class="num">${target}</span></button>
+            <span class="num">${r.placement ? "–" : r.grade}</span><span class="arr">›</span><span class="num">${target}</span></button></span>
         </div>
         <nav class="tabs" role="tablist">
           <button type="button" role="tab" data-tab="tools" aria-selected="${tab === "tools"}">Resources</button>
@@ -135,6 +143,7 @@
     });
     $("prHome").querySelectorAll("[data-open]").forEach(b => b.onclick = () => { const t = b.dataset.open; open.has(t) ? open.delete(t) : open.add(t); drawHome(); });
     if ($("prOpenAll")) $("prOpenAll").onclick = () => { const names = topicsOf(subject); if (open.size >= names.length) open.clear(); else names.forEach(t => open.add(t)); drawHome(); };
+    $("prPrepBtn").onclick = () => go("prep", "");
     $("prGoal").onclick = () => { sub.target = target >= 7 ? 4 : target + 1; Study.save(); drawHome(); };
     const acts = {
       bank: () => go("questions", ""), mock: () => go("mock"), blurt: () => go("blurt", topic || ""), feynman: () => go("feynman", topic || ""),
@@ -143,6 +152,130 @@
     };
     $("prHome").querySelectorAll("[data-act]").forEach(b => b.onclick = acts[b.dataset.act]);
     if ($("prResume")) $("prResume").onclick = () => { subject = live.subject; go("mock"); };
+  }
+
+
+  // ---------- study for a test ----------
+  const TOOL = { cards: "Flashcards", questions: "Question bank", blurt: "Blurt", feynman: "Explain it simply", mock: "Mock exam" };
+  const fmtDay = (ms, now) => { const k = localDateKey(ms); return k === localDateKey(now) ? "Today" : k === localDateKey(now + 86400000) ? "Tomorrow" : new Date(ms).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" }); };
+  const inDays = d => d === 0 ? "today" : d === 1 ? "tomorrow" : `in ${d} days`;
+  function allTests(now) {
+    const cal = upcomingTests(Study.CAL, Study.graded(), now, 45);
+    const own = (P().customTests || []).filter(t => t.at > now - 3600e3).map(t => ({ ...t, days: Math.max(0, Math.round((new Date(t.at).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86400000)), own: true }));
+    return [...cal, ...own].sort((a, b) => a.at - b.at);
+  }
+  let showAllT = false;
+  function drawPrep() {
+    const now = Date.now(), tests = allTests(now);
+    P().prep = P().prep || {}; P().customTests = P().customTests || [];
+    if (!prepUid) {
+      const subs = Study.graded();
+      $("prepBody").innerHTML = `
+        ${tests.length ? `<div class="tlist">${tests.map(t => `<button type="button" class="trow testrow" data-u="${esc(t.uid)}">
+          <span><b>${esc(t.title)}</b><span class="small muted"> · ${esc(t.subject ? Study.subName(t.subject) : "subject unknown")}</span></span>
+          <span class="row"><span class="need ${t.kind === "summative" ? "required" : "recommended"}">${t.kind === "summative" ? "Summative" : "Formative"}</span><span class="small num ${t.days <= 2 ? "soonred" : "muted"}">${fmtDay(t.at, now)}, ${inDays(t.days)}</span></span></button>`).join("")}</div>`
+          : `<div class="calm">No tests found in your calendar for the next 45 days. Add one below.</div>`}
+        <details class="panel" style="margin-top:18px"${tests.length ? "" : " open"}><summary style="cursor:pointer;font-weight:600">Add a test that isn't in your calendar</summary>
+          <div class="grid2" style="margin-top:12px">
+            <label class="f">Subject<select id="ctSub">${subs.map(x => `<option value="${esc(x.id)}" ${x.id === subject ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></label>
+            <label class="f">Date<input type="date" id="ctDate"></label>
+            <label class="f">What's it on?<input id="ctTitle" placeholder="Unit test: kinematics and forces"></label>
+            <label class="f">Kind<select id="ctKind"><option value="summative">Summative (counts)</option><option value="formative">Formative (practice)</option></select></label>
+          </div>
+          <div class="row" style="margin-top:10px"><button class="btn" type="button" id="ctAdd">Add and plan</button><span class="msg" id="ctMsg"></span></div></details>`;
+      $("prepBody").querySelectorAll("[data-u]").forEach(b => b.onclick = () => go("prep", b.dataset.u));
+      $("ctAdd").onclick = () => {
+        const d = $("ctDate").value, title = $("ctTitle").value.trim();
+        if (!d || !title) { Study.msg($("ctMsg"), "Add the date and what it's on.", true); return; }
+        const [y, m, dd] = d.split("-").map(Number), at = new Date(y, m - 1, dd, 9).getTime();
+        if (at < now - 86400000) { Study.msg($("ctMsg"), "That date has passed.", true); return; }
+        const t = { uid: "own:" + Study.uid(), title, subject: $("ctSub").value, at, kind: $("ctKind").value, description: "", url: "" };
+        P().customTests.push(t); Study.save(); go("prep", t.uid);
+      };
+      return;
+    }
+    const test = tests.find(t => t.uid === prepUid);
+    if (!test) { $("prepBody").innerHTML = `<div class="calm">That test isn't in your calendar any more (it may have passed). <button class="x" type="button" id="prepAll">See all tests</button></div>`; $("prepAll").onclick = () => go("prep", ""); return; }
+    const cfg = P().prep[test.uid] = P().prep[test.uid] || { done: {} };
+    if (!cfg.subject) cfg.subject = test.subject || null;
+    if (!cfg.subject) {
+      $("prepBody").innerHTML = `<div class="panel"><h2 style="margin-top:0">${esc(test.title)}</h2><p>Which subject is this test for?</p>
+        <div class="subjpick">${Study.graded().map(x => `<button type="button" data-ps="${esc(x.id)}">${esc(x.name)}</button>`).join("")}</div></div>`;
+      $("prepBody").querySelectorAll("[data-ps]").forEach(b => b.onclick = () => { cfg.subject = b.dataset.ps; Study.save(); drawPrep(); });
+      return;
+    }
+    subject = cfg.subject; sidebar();
+    const names = topicsOf(subject);
+    if (!cfg.topics || !cfg.topics.length) {
+      const found = detectTestTopics(test.title + "\n" + test.description, names, SUBTOPICS[subject]);
+      cfg.topics = found.length ? found : names.slice(); cfg.guess = found.length ? "found" : "none";
+    }
+    if (!cfg.minutes) cfg.minutes = [30, 45, 60, 90].includes(Study.S.profile.plan?.minutes) ? Study.S.profile.plan.minutes : 60;
+    const prog = t => topicProgress(all, P(), Study.S.sessions, subject, t, subsOf(subject, t));
+    const info = cfg.topics.filter(t => names.includes(t)).map(t => ({ topic: t, conf: P().confidence[subject + "|" + t] || 0, score: prog(t).score }));
+    const cardsDue = dueCards(Study.S.cards, now, subject, Study.S).length;
+    const plan = prepPlan({ now, testAt: test.at, topics: info, minutes: cfg.minutes, cardsDue });
+    const needOf = Object.fromEntries(plan.order.map(t => [t.topic, t.need]));
+    const needLabel = n => n >= 0.6 ? ["High", "low"] : n >= 0.35 ? ["Medium", "mid"] : ["Low", "good"];
+    const key = (day, st) => localDateKey(day) + "|" + st.tool + "|" + st.topic;
+    const total = plan.sessions.flatMap(s => s.steps), doneN = total.filter((st, i) => cfg.done[key(plan.sessions.find(s => s.steps.includes(st)).day, st)]).length;
+    $("prepBody").innerHTML = `
+      <div class="panel testcard">
+        <div class="row" style="gap:10px"><span class="need ${test.kind === "summative" ? "required" : "recommended"}">${test.kind === "summative" ? "Summative: required" : "Formative: recommended"}</span>
+          <span class="small muted">${esc(Study.subName(subject))}</span>${test.own ? `<button class="x small" type="button" id="ctDel" style="margin-left:auto">Remove this test</button>` : ""}</div>
+        <h2 style="margin:6px 0 2px">${esc(test.title)}</h2>
+        <div class="tdate"><b>${fmtDay(test.at, now)}</b>${test.own || test.allDay ? "" : ", " + new Date(test.at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} · <span class="${test.days <= 2 ? "soonred" : ""}">${inDays(test.days)}</span></div>
+        ${test.description ? `<details class="tdesc"><summary class="small muted">Details from your teacher</summary><div class="small">${esc(test.description.slice(0, 1200))}</div></details>` : ""}
+        ${test.url ? `<a class="btn ghost sm" href="${esc(test.url)}" target="_blank" style="justify-self:start">Open in ${/managebac/.test(test.url) ? "ManageBac" : "Classroom"}</a>` : ""}
+      </div>
+
+      <h3 style="margin-top:26px">Topics on this test</h3>
+      <p class="small muted" style="margin-top:0">${cfg.guess === "found" ? "Ascent picked these from the test's title and details. " : cfg.guess === "none" ? "Ascent couldn't tell the topics from the title, so everything is ticked. " : ""}Tick what's on it, and rate how sure you feel: the plan uses both, plus your scores.</p>
+      <div class="tcards">${names.filter(t => showAllT || cfg.topics.includes(t)).map(t => { const on = cfg.topics.includes(t), n = needOf[t]; const pr = prog(t); return `<div class="tcard prepT ${on ? "" : "off"}"><div class="thead" style="cursor:default">
+        <input type="checkbox" data-pt="${esc(t)}" ${on ? "checked" : ""} aria-label="On the test">
+        <span class="tn">${esc(t)}${on && n !== undefined ? ` <span class="pct ${needLabel(n)[1]}">${needLabel(n)[0]} priority</span>` : ""}</span>${dots(subject + "|" + t)}${bar(pr.score)}</div></div>`; }).join("")}</div>
+      ${names.length > cfg.topics.length ? `<button type="button" class="x small" id="prepAllT" style="margin-top:6px">${showAllT ? "Hide the other topics" : `Add another topic (${names.length - cfg.topics.length} more)`}</button>` : ""}
+
+      <div class="row" style="margin:28px 0 10px;justify-content:space-between;align-items:end">
+        <div><h3 style="margin:0">Your plan until the test</h3><div class="small muted">${plan.sessions.length} session${plan.sessions.length === 1 ? "" : "s"}, ${plan.sessions.length * cfg.minutes} minutes${doneN ? `, ${doneN} of ${total.length} steps done` : ""}</div></div>
+        <div class="row"><span class="small muted">Per day</span><div class="seg" id="prepMin">${[30, 45, 60, 90].map(m => `<button type="button" data-m="${m}" aria-pressed="${m === cfg.minutes}">${m} min</button>`).join("")}</div></div>
+      </div>
+      ${plan.dropped.length ? `<div class="note warn">Not enough time for ${plan.dropped.map(esc).join(", ")}. More minutes a day would fit them in.</div>` : ""}
+      <div class="sessions">${plan.sessions.map(s => `<div class="sess"><div class="sday"><b>${fmtDay(s.day, now)}</b><span class="small muted">${s.minutes} min</span></div>
+        ${s.steps.map(st => { const k = key(s.day, st), d = !!cfg.done[k]; return `<div class="step ${d ? "done" : ""}">
+          <span class="tool t-${st.tool}">${TOOL[st.tool]}</span>
+          <span class="sinfo"><span>${st.topic ? esc(st.topic) : st.tool === "mock" ? "All the test's topics" : "Due cards"}</span><span class="small muted">${esc(st.why)}</span></span>
+          <span class="small muted num">${st.minutes} min</span>
+          <button type="button" class="btn sm" data-start="${esc(st.tool)}" data-t="${esc(st.topic)}">Start</button>
+          <input type="checkbox" data-done="${esc(k)}" ${d ? "checked" : ""} aria-label="Done"></div>`; }).join("")}</div>`).join("")}</div>
+      <details class="small muted" style="margin-top:16px"><summary>How is this worked out?</summary>
+        <p>Each topic gets a priority from how sure you feel and how you've actually scored. A topic you've never checked counts as medium, even if you feel fine. The weakest topics come first.</p>
+        <p>Shaky topics start with <b>Explain it simply</b>, to rebuild the idea, then questions. Topics without scores start with questions, to find out where you are. Strong ones just get a quick blurt.</p>
+        <p>Weak topics come back a session or more later (spacing), and the last session before the test is a timed mock on everything. Every session starts with your due flashcards.</p></details>`;
+    $("prepBody").querySelectorAll("[data-pt]").forEach(c => c.onchange = () => {
+      const set = new Set(cfg.topics); c.checked ? set.add(c.dataset.pt) : set.delete(c.dataset.pt);
+      cfg.topics = names.filter(t => set.has(t)); if (!cfg.topics.length) cfg.topics = [c.dataset.pt], c.checked = true;
+      Study.save(); drawPrep();
+    });
+    $("prepBody").querySelectorAll("[data-conf]").forEach(b => b.onclick = () => {
+      const k = b.closest("[data-ck]").dataset.ck, v = +b.dataset.conf, c = P().confidence;
+      if (c[k] === v) delete c[k]; else c[k] = v; Study.save(); drawPrep();
+    });
+    if ($("prepAllT")) $("prepAllT").onclick = () => { showAllT = !showAllT; drawPrep(); };
+    $("prepMin").onclick = e => { const b = e.target.closest("[data-m]"); if (b) { cfg.minutes = +b.dataset.m; Study.save(); drawPrep(); } };
+    $("prepBody").querySelectorAll("[data-done]").forEach(c => c.onchange = () => { c.checked ? cfg.done[c.dataset.done] = Date.now() : delete cfg.done[c.dataset.done]; Study.save(); drawPrep(); });
+    $("prepBody").querySelectorAll("[data-start]").forEach(b => b.onclick = () => {
+      const tool = b.dataset.start, t = b.dataset.t;
+      if (tool === "cards") { Study.openReview(subject); return; }
+      backTo = test.uid; const keep = backTo;
+      if (tool === "mock") { mkTopics = { subject, on: new Set(cfg.topics.filter(x => all.some(q => q.subject === subject && q.topic === x))) }; go("mock"); }
+      else go(tool, t);
+      backTo = keep; frame();
+    });
+    if ($("ctDel")) $("ctDel").onclick = e => {
+      if (!e.target.dataset.armed) { e.target.dataset.armed = 1; e.target.textContent = "Remove? Click again"; return; }
+      P().customTests = P().customTests.filter(x => x.uid !== test.uid); delete P().prep[test.uid]; Study.save(); go("prep", "");
+    };
   }
 
   // ---------- topics and progress: confidence (yours) next to performance (your results) ----------
@@ -623,7 +756,7 @@
       if (mode === "mock" && !P().live) drawMock();
       if (mode !== "home") drawPast();
     },
-    open(m, sub, t) { subject = sub; location.hash = "#practice/" + encodeURIComponent(sub); go(m, t || ""); },
+    open(m, sub, t) { if (sub) subject = sub; ensureSubject(); location.hash = "#practice/" + encodeURIComponent(subject); go(m, t || ""); },
     // a task for Today when practice shows a weak topic
     drillTask() {
       refreshBank();

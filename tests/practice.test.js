@@ -124,3 +124,57 @@ test("confidence gaps need evidence", () => {
   assert.strictEqual(P.confidenceGap(4, 30, 1), null);
   assert.strictEqual(P.confidenceGap(3, 60, 5), null);
 });
+
+const L2 = require("../ui/study-logic.js");
+
+test("test topics come from codes, names and subtopics", () => {
+  const phys = SYLLABUS.physics.topics.map(t => t.name), cs = SYLLABUS.cs.topics.map(t => t.name), math = SYLLABUS.math.topics.map(t => t.name);
+  assert.deepStrictEqual(P.detectTestTopics("Physics HL: Unit test A.2 forces", phys, SUBTOPICS.physics), ["A.2 Forces and momentum"]);
+  assert.deepStrictEqual(P.detectTestTopics("CS - PV - Topic Test A1.2 Data representation", cs, SUBTOPICS.cs), ["A1 Computer fundamentals"]);
+  assert.deepStrictEqual(P.detectTestTopics("Kinematics and projectile quiz", phys, SUBTOPICS.physics), ["A.1 Kinematics"]);
+  assert.deepStrictEqual(P.detectTestTopics("Calculus test: differentiation", math, SUBTOPICS.math), ["Calculus"]);
+  assert.deepStrictEqual(P.detectTestTopics("y12 AIHL Quiz KN", math, SUBTOPICS.math), []);
+});
+
+test("need: unrated and unscored is middling, confident with high scores is low", () => {
+  assert.ok(P.topicNeed(1, 20) > 0.7); assert.ok(P.topicNeed(4, 90) < 0.1);
+  assert.ok(P.topicNeed(4, null) >= 0.35, "feeling fine but never checked");
+  assert.strictEqual(P.firstTool(2, null)[0], "feynman"); assert.strictEqual(P.firstTool(null, null)[0], "questions"); assert.strictEqual(P.firstTool(4, 85)[0], "blurt");
+});
+
+test("prep plan: one session a day, weakest first, re-tests after a gap, mock last", () => {
+  const now = new Date(2026, 11, 3, 16, 0).getTime(), testAt = new Date(2026, 11, 7, 9, 0).getTime();
+  const topics = [{ topic: "Strong", conf: 4, score: 90 }, { topic: "Weak", conf: 1, score: 30 }, { topic: "Unknown", conf: 0, score: null }];
+  const p = P.prepPlan({ now, testAt, topics, minutes: 60, cardsDue: 12 });
+  assert.strictEqual(p.sessions.length, 4, "Thu, Fri, Sat, Sun");
+  for (const s of p.sessions) {
+    assert.ok(s.steps.reduce((a, x) => a + x.minutes, 0) <= 60, "fits the time");
+    assert.strictEqual(s.steps[0].tool, "cards");
+  }
+  const first = p.sessions[0].steps.filter(x => x.tool !== "cards");
+  assert.strictEqual(first[0].topic, "Weak"); assert.strictEqual(first[0].tool, "feynman");
+  assert.ok(p.sessions[3].steps.some(x => x.tool === "mock"), "mock the day before");
+  const weakSessions = p.sessions.map((s, i) => s.steps.some(x => x.topic === "Weak") ? i : -1).filter(i => i >= 0);
+  assert.ok(weakSessions.length >= 2 && weakSessions[1] > weakSessions[0], "weak topic comes back later");
+  assert.ok(p.sessions.flatMap(s => s.steps).some(x => x.topic === "Strong" && x.tool === "blurt"));
+});
+
+test("prep plan: a test today gets one session; far-off tests at most 7", () => {
+  const now = new Date(2026, 11, 3, 8, 0).getTime();
+  assert.strictEqual(P.prepPlan({ now, testAt: new Date(2026, 11, 3, 14).getTime(), topics: [{ topic: "X", conf: 2, score: null }] }).sessions.length, 1);
+  const far = P.prepPlan({ now, testAt: new Date(2026, 11, 20, 9).getTime(), topics: [{ topic: "X", conf: 2, score: null }] });
+  assert.strictEqual(far.sessions.length, 7);
+  assert.strictEqual(new Date(far.sessions[6].day).getDate(), 19, "last session the day before");
+});
+
+test("upcoming tests: with subject, kind and day count", () => {
+  const now = new Date(2026, 11, 3, 10).getTime();
+  const subs = [{ id: "math", name: "Math AI", topics: [] }, { id: "physics", name: "Physics", topics: [] }];
+  const t = L2.upcomingTests({ events: [{ uid: "a", title: "Physics HL: Unit test A.2 forces", utc_ms: now + 2 * 86400000 }, { uid: "b", title: "Read chapter 3", utc_ms: now + 86400000 }] }, subs, now);
+  assert.strictEqual(t.length, 1); assert.strictEqual(t[0].subject, "physics"); assert.strictEqual(t[0].days, 2); assert.strictEqual(t[0].kind, "summative");
+});
+
+test("one shared word in the details doesn't pull in another topic", () => {
+  const phys = SYLLABUS.physics.topics.map(t => t.name);
+  assert.deepStrictEqual(P.detectTestTopics("Physics HL: Unit test A.2 forces\nTest on Friday covering forces, momentum and impulse. Also some kinematics (projectiles).", phys, SUBTOPICS.physics), ["A.1 Kinematics", "A.2 Forces and momentum"]);
+});
