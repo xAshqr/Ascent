@@ -12,14 +12,12 @@
     <div class="brand">Study</div>
     <nav class="views" aria-label="Study sections">
       <a href="#lobby" data-v="lobby">Lobby</a>
-      <a href="#resources" data-v="resources">Resources<span class="badge" id="inboxBadge" hidden></span></a>
       <a href="#practice" data-v="practice">Practice</a>
-      <a href="#review" data-v="review">Review<span class="badge" id="dueBadge" hidden></span></a>
-      <a href="#log" data-v="log">Log session</a>
-      <a href="#decks" data-v="decks">Decks</a>
-      <a href="#setup" data-v="setup">Setup</a>
+      <a href="#review" data-v="review">Flashcards<span class="badge" id="dueBadge" hidden></span></a>
+      <a href="#resources" data-v="resources">Resources<span class="badge" id="inboxBadge" hidden></span></a>
     </nav>
     <span class="status" id="status" role="status">Loading…</span>
+    <a class="gear" href="#setup" data-v="setup" title="Settings">Settings</a>
   </header>
 
   <!-- LOBBY -->
@@ -82,21 +80,12 @@
 
   <!-- PRACTICE -->
   <section class="view" id="v-practice">
-    <div class="pr-top">
-      <div class="seg" role="group" aria-label="Practice mode" id="prModes">
-        <button type="button" data-m="questions" aria-pressed="true">Questions</button>
-        <button type="button" data-m="mock" aria-pressed="false">Mock exam</button>
-        <button type="button" data-m="blurt" aria-pressed="false">Blurt</button>
-        <button type="button" data-m="feynman" aria-pressed="false">Feynman</button>
-      </div>
-      <label class="f pr-pick">Subject<select id="prSub"></select></label>
-      <label class="f pr-pick" id="prTopicWrap">Topic<select id="prTopic"></select></label>
-    </div>
-    <p class="small muted pr-about" id="prAbout"></p>
+    <div id="prHome"></div>
+    <div class="crumb" id="prCrumb" hidden><button type="button" class="back" id="prBack">← Practice</button><span id="prWhere"></span></div>
+    <p class="small muted pr-about" id="prAbout" hidden></p>
 
     <!-- questions -->
     <div class="pr-mode" id="pm-questions">
-      <div class="mastery" id="prMastery"></div>
       <div id="prQ"></div>
       <details class="panel" id="prOwn">
         <summary style="cursor:pointer;font-weight:600">Add your own question</summary>
@@ -139,6 +128,7 @@
       <div class="row">
         <label class="f" style="min-width:220px">Subject<select id="rvSub"></select></label>
         <span class="small muted num" id="rvCount" style="align-self:end;padding-bottom:9px"></span>
+        <a class="small sublink" href="#decks" style="align-self:end;padding-bottom:9px;margin-left:auto">Manage and import cards →</a>
       </div>
       <div class="flash" id="flash"></div>
       <div class="rate" id="rate" hidden>
@@ -168,6 +158,7 @@
   <!-- LOG -->
   <section class="view" id="v-log">
     <div class="stack">
+      <a class="small sublink" href="#practice">← Back to Practice</a>
       <form class="panel" id="logForm" style="display:grid;gap:14px">
         <h2 style="margin:0">Log a session</h2>
         <div class="row">
@@ -202,6 +193,7 @@
   <!-- DECKS -->
   <section class="view" id="v-decks">
     <div class="stack">
+      <a class="small sublink" href="#review">← Back to flashcards</a>
       <details class="panel" id="impCards">
         <summary style="cursor:pointer;font-weight:600">Import many cards at once</summary>
         <p class="small muted">One card per line: <code>front | back</code>, with an optional topic: <code>front | back | topic</code>. Anki and Quizlet exports (tab between front and back) work too.</p>

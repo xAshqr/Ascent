@@ -31,7 +31,9 @@
   function route() {
     const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "lobby";
     for (const x of VIEWS) $("v-" + x).classList.toggle("on", x === v);
-    document.querySelectorAll("nav.views a").forEach(a => a.dataset.v === v ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+    // pages reached from inside another one keep that one highlighted
+    const tab = { log: "practice", decks: "review" }[v] || v;
+    document.querySelectorAll("header.top [data-v]").forEach(a => a.dataset.v === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
     if (v === "review") startReview();
     if (v === "practice" && window.Practice) Practice.show();
   }

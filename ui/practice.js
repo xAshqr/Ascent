@@ -11,73 +11,83 @@
     blurt: "Pick a topic and a timer, then get everything you remember down as a mind map, with no notes. Then check it against the key points.",
     feynman: "Explain a topic in plain words, as if to a 12-year-old. Wherever you get stuck or reach for jargon is a gap. Check it against the key points.",
   };
-  let mode = "questions", subject = null, topic = "";
+  const NAMES = { questions: "Questions", mock: "Mock exam", blurt: "Blurt", feynman: "Explain it simply" };
+  let mode = "home", subject = null, topic = "";
   let all = [];                                   // bank + your own questions, with ids
   const refreshBank = () => { all = practiceQuestions(QUESTIONS, P().own); };
   const flagged = () => P().flagged;
   const topicsOf = id => { const s = Study.subjects().find(x => x.id === id); return s ? topicsFor(s).map(t => t.name) : []; };
   const fmtDate = t => new Date(t).toLocaleDateString(undefined, { day: "numeric", month: "short" });
   const fmtClock = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); };
+  const countIn = t => all.filter(q => q.subject === subject && (!t || q.topic === t) && !flagged().includes(q.id)).length;
 
-  // ---------- frame: mode, subject, topic ----------
-  $("prModes").addEventListener("click", e => { const b = e.target.closest("[data-m]"); if (b) setMode(b.dataset.m); });
-  $("prSub").addEventListener("change", () => { subject = $("prSub").value; topic = ""; fillTopics(); changed(); });
-  $("prTopic").addEventListener("change", () => { topic = $("prTopic").value; changed(); });
-  function setMode(m) {
-    if (busy() && m !== mode) { Study.setStatus("Finish or cancel what you're doing first."); return; }
-    mode = m; frame(); body();
-  }
-  // something in progress that switching would throw away
+  // ---------- moving around: Practice home, then one activity for one topic ----------
+  // something in progress that leaving would throw away
   const busy = () => (mode === "mock" && P().live && P().live.stage === "exam") || (mode === "blurt" && bl && bl.stage === "map");
-  function changed() { if (mode === "questions") { cur = null; stage = "answer"; } if (mode === "blurt" && bl?.stage !== "map") bl = null; if (mode === "feynman") fy = null; body(); }
-  // the pickers can't change mid-exam or mid-blurt
-  function lock() { const b = busy(); $("prSub").disabled = b; $("prTopic").disabled = b; }
-  function frame() {
-    document.querySelectorAll("#prModes [data-m]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.m === mode)));
-    for (const m of MODES) $("pm-" + m).hidden = m !== mode;
-    $("prAbout").textContent = ABOUT[mode];
-    $("prTopicWrap").hidden = mode === "mock";
-    $("prPoints").hidden = !(mode === "blurt" || mode === "feynman") || !topic;
-    fillSubjects(); fillTopics();
+  function go(m, t) {
+    if (busy() && m !== mode) { Study.setStatus("Finish or abandon what you're doing first."); return; }
+    mode = m; if (t !== undefined) topic = t;
+    if (m === "questions") { cur = null; stage = "answer"; }
+    if (m === "blurt" && bl?.stage !== "map") bl = null;
+    if (m === "feynman") fy = null;
+    if (m === "mock") mkPaper = null;
+    frame(); body(); scrollTo(0, 0);
   }
-  function fillSubjects() {
-    const list = mode === "mock" ? Study.graded() : Study.subjects();
+  $("prBack").addEventListener("click", () => go("home"));
+  function lock() { $("prBack").disabled = busy(); }
+  function ensureSubject() {
+    const list = Study.graded();
     if (!subject || !list.some(s => s.id === subject)) subject = (list.find(s => all.some(q => q.subject === s.id)) || list[0])?.id || null;
-    $("prSub").innerHTML = list.map(s => `<option value="${esc(s.id)}" ${s.id === subject ? "selected" : ""}>${esc(s.name)}${all.some(q => q.subject === s.id) ? "" : " (no questions yet)"}</option>`).join("");
   }
-  function fillTopics() {
-    const names = topicsOf(subject);
-    if (topic && !names.includes(topic)) topic = "";
-    if (!topic && mode !== "questions") topic = names[0] || "";
-    const count = t => all.filter(q => q.subject === subject && q.topic === t && !flagged().includes(q.id)).length;
-    $("prTopic").innerHTML = (mode === "questions" ? `<option value="">All topics</option>` : "") +
-      names.map(t => `<option ${t === topic ? "selected" : ""} value="${esc(t)}">${esc(t)}${mode === "questions" ? ` (${count(t)})` : ""}</option>`).join("");
-    $("prTopic").value = topic;
+  function frame() {
+    ensureSubject();
+    const home = mode === "home";
+    $("prHome").hidden = !home; $("prCrumb").hidden = home; $("prAbout").hidden = home;
+    for (const m of MODES) $("pm-" + m).hidden = m !== mode;
+    if (!home) {
+      $("prAbout").textContent = ABOUT[mode];
+      const where = [NAMES[mode], Study.subName(subject), mode === "mock" ? "" : topic || "All topics"].filter(Boolean);
+      $("prWhere").innerHTML = where.map((w, i) => i ? `<span class="muted">${esc(w)}</span>` : `<b>${esc(w)}</b>`).join(" · ");
+    }
     $("prPoints").hidden = !(mode === "blurt" || mode === "feynman") || !topic;
     if (!$("prPoints").hidden && document.activeElement !== $("ptText")) $("ptText").value = points().map(([c, p]) => c === p ? c : `${c} | ${p}`).join("\n");
   }
   function body() {
     lock();
+    if (mode === "home") return drawHome();
     if (mode === "questions") drawQuestion();
     if (mode === "mock") drawMock();
     if (mode === "blurt") drawBlurt();
     if (mode === "feynman") drawFeynman();
     drawPast();
   }
+  // Pick a subject, then what to do: the whole subject (mock, mixed questions) or one topic.
+  function drawHome() {
+    const subs = Study.graded(), m = topicMastery(all, P().attempts, subject, flagged()), live = P().live;
+    const badge = t => { const v = m[t]; if (!v || v.pct === null) return ""; return `<span class="pct ${v.pct >= 70 ? "good" : v.pct >= 50 ? "mid" : "low"}">${v.pct}%</span>`; };
+    $("prHome").innerHTML = `
+      ${live ? `<div class="resume"><span>You have a ${esc(Study.subName(live.subject))} mock ${live.stage === "exam" ? "in progress" : "waiting to be marked"}.</span><button class="btn red sm" type="button" id="prResume">Continue</button></div>` : ""}
+      <div class="subjpick" role="group" aria-label="Subject">${subs.map(s => `<button type="button" data-s="${esc(s.id)}" aria-pressed="${s.id === subject}">${esc(s.name)}</button>`).join("")}</div>
+      <div class="acts">
+        <button type="button" class="bigact" data-go="mock"><b>Mock exam</b><span>A timed paper, mixed topics</span></button>
+        <button type="button" class="bigact" data-go="questions" data-t=""><b>Mixed questions</b><span>${countIn("")} questions, weakest first</span></button>
+        <a class="bigact" href="#log"><b>Log a past paper</b><span>One you did on paper or in class</span></a>
+      </div>
+      <h2 style="margin-top:28px">Topics</h2>
+      <div class="tlist">${topicsOf(subject).map(t => `<div class="trow"><span class="tn">${esc(t)} ${badge(t)}</span><span class="tacts">
+        <button type="button" class="btn ghost sm" data-go="questions" data-t="${esc(t)}">Questions${countIn(t) ? ` <span class="muted num">${countIn(t)}</span>` : ""}</button>
+        <button type="button" class="btn ghost sm" data-go="blurt" data-t="${esc(t)}">Blurt</button>
+        <button type="button" class="btn ghost sm" data-go="feynman" data-t="${esc(t)}">Explain</button></span></div>`).join("")
+        || `<div class="calm">No topics for this subject yet. Add them in Settings.</div>`}</div>
+      <p class="small muted" style="margin-top:14px"><b>Questions</b>: answer, then mark yourself. <b>Blurt</b>: dump everything you remember as a mind map. <b>Explain</b>: the Feynman technique, explaining it simply to find your gaps.</p>`;
+    $("prHome").querySelectorAll("[data-s]").forEach(b => b.onclick = () => { subject = b.dataset.s; drawHome(); });
+    $("prHome").querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go, b.dataset.t));
+    if ($("prResume")) $("prResume").onclick = () => { subject = live.subject; go("mock"); };
+  }
 
   // ---------- questions ----------
   let cur = null, stage = "answer", skip = [];
-  function drawMastery() {
-    const m = topicMastery(all, P().attempts, subject, flagged());
-    const names = topicsOf(subject).filter(t => m[t]);
-    $("prMastery").innerHTML = names.length ? names.map(t => {
-      const v = m[t], cls = v.pct === null ? "" : v.pct >= 70 ? "good" : v.pct >= 50 ? "mid" : "low";
-      return `<button type="button" class="prchip ${cls}" data-t="${esc(t)}" aria-pressed="${t === topic}"><span>${esc(t)}</span><span class="num">${v.pct === null ? `${v.total} q` : v.pct + "%"}</span></button>`;
-    }).join("") : "";
-    $("prMastery").querySelectorAll("[data-t]").forEach(b => b.onclick = () => { topic = topic === b.dataset.t ? "" : b.dataset.t; fillTopics(); cur = null; stage = "answer"; drawQuestion(); });
-  }
   function drawQuestion() {
-    drawMastery();
     if (!cur || cur.subject !== subject || (topic && cur.topic !== topic)) { cur = nextQuestion(all, P().attempts, { subject, topic, flagged: flagged(), skip }); stage = "answer"; }
     if (!cur) {
       const others = [...new Set(all.filter(q => q.subject === subject && !flagged().includes(q.id)).map(q => q.topic))];
@@ -125,10 +135,10 @@
   $("oAdd").addEventListener("click", () => {
     const text = $("oText").value.trim(), lines = $("oPoints").value.split("\n").map(l => l.trim()).filter(Boolean);
     if (!text || !lines.length) { Study.msg($("oMsg"), "Write the question and at least one mark point.", true); return; }
-    if (!topic) { Study.msg($("oMsg"), "Pick a topic above first, so it's filed in the right place.", true); return; }
+    if (!topic) { Study.msg($("oMsg"), "Open Questions from one topic first, so it's filed in the right place.", true); return; }
     P().own.push({ id: "own:" + Study.uid(), subject, topic, command: (text.match(/^(\w+)/) || ["", "Answer"])[1], text, points: lines });
     refreshBank(); Study.save(); $("oText").value = ""; $("oPoints").value = "";
-    Study.msg($("oMsg"), `Added to ${topic}.`); fillTopics(); drawMastery();
+    Study.msg($("oMsg"), `Added to ${topic}.`); cur = null; drawQuestion();
   });
 
   // ---------- mock exam ----------
@@ -241,7 +251,7 @@
     if (!list.length) { Study.msg($("ptMsg"), "Write at least one key point, or use the built-in list.", true); return; }
     P().points[subject + "|" + topic] = list; Study.save(); Study.msg($("ptMsg"), `Saved ${list.length} key points for ${topic}.`); body();
   });
-  $("ptReset").addEventListener("click", () => { delete P().points[subject + "|" + topic]; Study.save(); fillTopics(); Study.msg($("ptMsg"), "Back to the built-in list."); body(); });
+  $("ptReset").addEventListener("click", () => { delete P().points[subject + "|" + topic]; Study.save(); frame(); Study.msg($("ptMsg"), "Back to the built-in list."); body(); });
   // The check after a blurt or an explanation: Ascent's guess at what you covered, which you correct.
   function checkHtml(pts, hits) {
     if (!pts.length) return `<div class="calm">No key points for ${esc(topic)} yet, so there's nothing to check against. Add them in "Key points for this topic" below: from your notes, the syllabus or a past mark scheme.</div>`;
@@ -447,7 +457,7 @@
         `<button type="button" class="pastrow" data-b="${esc(b.id)}"><span class="num small muted">${fmtDate(b.at)}</span><span>${esc(b.topic)}</span><span class="num">${b.total ? `${b.hit} of ${b.total}` : `${b.nodes.length - 1} ideas`}</span></button>`).join("")}</div>` : "";
       $("blPast").querySelectorAll("[data-b]").forEach(x => x.onclick = () => {
         if (bl?.stage === "map") return;
-        const b = P().blurts.find(y => y.id === x.dataset.b); topic = b.topic; fillTopics();
+        const b = P().blurts.find(y => y.id === x.dataset.b); topic = b.topic; frame();
         bl = { stage: "check", nodes: JSON.parse(JSON.stringify(b.nodes)), start: b.at, hits: matchPoints(b.nodes.map(n => n.label).join("\n"), points()), saved: true };
         drawBlurt(); scrollTo(0, 0);
       });
@@ -457,7 +467,7 @@
       $("fyPast").innerHTML = list.length ? `<h2 style="margin-top:26px">Past explanations</h2><div class="past">${list.map(f =>
         `<button type="button" class="pastrow" data-f="${esc(f.id)}"><span class="num small muted">${fmtDate(f.at)}</span><span>${esc(f.topic)}</span><span class="num">${f.total ? `${f.hit} of ${f.total}` : ""}</span></button>`).join("")}</div>` : "";
       $("fyPast").querySelectorAll("[data-f]").forEach(x => x.onclick = () => {
-        const f = P().feynman.find(y => y.id === x.dataset.f); topic = f.topic; fillTopics();
+        const f = P().feynman.find(y => y.id === x.dataset.f); topic = f.topic; frame();
         fy = { stage: "check", text: f.text, hits: matchPoints(f.text, points()), saved: true }; drawFeynman(); scrollTo(0, 0);
       });
     }
@@ -468,19 +478,19 @@
   window.Practice = {
     show() {
       refreshBank();
-      if (!started) { started = true; if (P().live) mode = "mock"; }
+      if (!started) { started = true; if (P().live?.stage === "exam") { mode = "mock"; subject = P().live.subject; } }
       frame(); body();
     },
-    // called whenever the lobby redraws: keep the pickers current, never wipe work in progress
+    // called whenever the lobby redraws: keep things current, never wipe work in progress
     render() {
       refreshBank();
       if (!$("v-practice").classList.contains("on")) return;
       frame();
-      if (mode === "questions") drawMastery();
+      if (mode === "home") drawHome();
       if (mode === "mock" && !P().live) drawMock();
-      drawPast();
+      if (mode !== "home") drawPast();
     },
-    open(m, sub, t) { mode = m; subject = sub; topic = t || ""; cur = null; stage = "answer"; location.hash = "#practice"; },
+    open(m, sub, t) { subject = sub; location.hash = "#practice"; go(m, t || ""); },
     // a task for Today when practice shows a weak topic
     drillTask() {
       refreshBank();
