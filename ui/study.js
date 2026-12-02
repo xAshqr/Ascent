@@ -29,13 +29,15 @@
 
   // ---------- routing ----------
   function route() {
-    const v = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "lobby";
+    const [h, arg] = location.hash.slice(1).split("/");
+    const v = VIEWS.includes(h) ? h : "lobby";
     for (const x of VIEWS) $("v-" + x).classList.toggle("on", x === v);
     // pages reached from inside another one keep that one highlighted
     const tab = { log: "practice", decks: "review" }[v] || v;
-    document.querySelectorAll("header.top [data-v]").forEach(a => a.dataset.v === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
+    document.querySelectorAll("aside.side a[data-v]:not([data-s])").forEach(a => a.dataset.v === tab ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
     if (v === "review") startReview();
-    if (v === "practice" && window.Practice) Practice.show();
+    if (v === "practice" && window.Practice) Practice.show(arg && decodeURIComponent(arg));
+    else if (window.Practice) Practice.sidebar();
   }
   addEventListener("hashchange", route);
 
@@ -688,6 +690,9 @@
       if (n) { save(); renderDeck(); renderReviewCount(); renderLobby(); }
       return n;
     },
+    openResources(id) { resSubject = id; editingRes = null; location.hash = "#resources"; renderResources(); },
+    openLog(id) { $("lSub").value = id; renderLogTopics(); renderLogResources(); location.hash = "#log"; },
+    openReview(id) { $("rvSub").value = id; current = null; location.hash = "#review"; startReview(); renderReviewCount(); },
     logSession(s) { s.id = uid(); S.sessions.push(s); save(); render(); return s; },
   };
 

@@ -34,6 +34,7 @@
     frame(); body(); scrollTo(0, 0);
   }
   $("prBack").addEventListener("click", () => go("home"));
+  $("prTopicSel").addEventListener("change", () => go(mode, $("prTopicSel").value));
   function lock() { $("prBack").disabled = busy(); }
   function ensureSubject() {
     const list = Study.graded();
@@ -46,8 +47,13 @@
     for (const m of MODES) $("pm-" + m).hidden = m !== mode;
     if (!home) {
       $("prAbout").textContent = ABOUT[mode];
-      const where = [NAMES[mode], Study.subName(subject), mode === "mock" ? "" : topic || "All topics"].filter(Boolean);
-      $("prWhere").innerHTML = where.map((w, i) => i ? `<span class="muted">${esc(w)}</span>` : `<b>${esc(w)}</b>`).join(" · ");
+      $("prBack").textContent = "← " + Study.subName(subject);
+      $("prWhere").innerHTML = `<b>${esc(NAMES[mode])}</b>`;
+      const names = topicsOf(subject), sel = $("prTopicSel");
+      sel.hidden = mode === "mock";
+      if (mode !== "questions" && !topic) topic = names[0] || "";
+      sel.innerHTML = (mode === "questions" ? `<option value="">All topics</option>` : "") + names.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
+      sel.value = topic; sel.disabled = busy();
     }
     $("prPoints").hidden = !(mode === "blurt" || mode === "feynman") || !topic;
     if (!$("prPoints").hidden && document.activeElement !== $("ptText")) $("ptText").value = points().map(([c, p]) => c === p ? c : `${c} | ${p}`).join("\n");
@@ -61,28 +67,81 @@
     if (mode === "feynman") drawFeynman();
     drawPast();
   }
-  // Pick a subject, then what to do: the whole subject (mock, mixed questions) or one topic.
+  // ---------- the subject page: banner, tabs, then tools grouped as Practice, Learn, Review ----------
+  let tab = "tools";
+  const ICON = {
+    bank: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.2v.1"/>',
+    exam: '<path d="M6 3h9l4 4v6"/><path d="M6 3v18h7"/><circle cx="17.5" cy="17.5" r="3.5"/><path d="M17.5 16v1.6l1 .8"/>',
+    papers: '<path d="M7 3h8l4 4v14H7z"/><path d="M15 3v4h4M10 12h6M10 16h6"/>',
+    log: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 2.5h6v3H9zM9 12l2 2 4-4M9 17h6"/>',
+    blurt: '<circle cx="12" cy="12" r="2.6"/><circle cx="4.5" cy="6" r="1.8"/><circle cx="19.5" cy="6" r="1.8"/><circle cx="5" cy="18.5" r="1.8"/><circle cx="19" cy="18" r="1.8"/><path d="M6 7l4 3.4M18 7l-4 3.4M6.4 17.3l3.6-3.4M17.6 16.9l-3.6-3"/>',
+    explain: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12.5h5"/>',
+    notes: '<path d="M5 4h10l4 4v12H5z"/><path d="M8 11h8M8 14.5h8M8 18h5"/>',
+    cards: '<rect x="3" y="7" width="13" height="13" rx="2"/><path d="M7 3.5h11a2 2 0 0 1 2 2V16"/>',
+    drill: '<path d="M4 20l6-6M14 4l6 6-8 8-6-6z"/>',
+  };
+  const tile = (key, color, title, sub, act) => `<button type="button" class="tile" data-act="${act}"><span class="tico" style="--c:${color}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[key]}</svg></span><span class="tt"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</span></button>`;
   function drawHome() {
-    const subs = Study.graded(), m = topicMastery(all, P().attempts, subject, flagged()), live = P().live;
+    const sub = Study.graded().find(s => s.id === subject), S = Study.S, live = P().live, now = Date.now();
+    if (!sub) { $("prHome").innerHTML = `<div class="calm">Add your subjects in Settings first.</div>`; return; }
+    const r = subjectRank(sub, S.sessions, now), target = sub.target || 7;
+    const papers = S.resources.filter(x => x.subject === subject && x.kind === "paper").length;
+    const reading = S.resources.filter(x => x.subject === subject && x.kind !== "paper" && x.kind !== "markscheme").length;
+    const cards = S.cards.filter(c => c.subject === subject).length, due = dueCards(S.cards, now, subject, S).length;
+    const weak = weakestTopic(all, P().attempts, [sub], flagged());
+    const m = topicMastery(all, P().attempts, subject, flagged());
     const badge = t => { const v = m[t]; if (!v || v.pct === null) return ""; return `<span class="pct ${v.pct >= 70 ? "good" : v.pct >= 50 ? "mid" : "low"}">${v.pct}%</span>`; };
-    $("prHome").innerHTML = `
-      ${live ? `<div class="resume"><span>You have a ${esc(Study.subName(live.subject))} mock ${live.stage === "exam" ? "in progress" : "waiting to be marked"}.</span><button class="btn red sm" type="button" id="prResume">Continue</button></div>` : ""}
-      <div class="subjpick" role="group" aria-label="Subject">${subs.map(s => `<button type="button" data-s="${esc(s.id)}" aria-pressed="${s.id === subject}">${esc(s.name)}</button>`).join("")}</div>
-      <div class="acts">
-        <button type="button" class="bigact" data-go="mock"><b>Mock exam</b><span>A timed paper, mixed topics</span></button>
-        <button type="button" class="bigact" data-go="questions" data-t=""><b>Mixed questions</b><span>${countIn("")} questions, weakest first</span></button>
-        <a class="bigact" href="#log"><b>Log a past paper</b><span>One you did on paper or in class</span></a>
-      </div>
-      <h2 style="margin-top:28px">Topics</h2>
-      <div class="tlist">${topicsOf(subject).map(t => `<div class="trow"><span class="tn">${esc(t)} ${badge(t)}</span><span class="tacts">
+    const tools = `
+      <section class="sec"><h3 class="sech">Practice</h3><div class="tiles">
+        ${tile("bank", "#6c7cf0", "Question bank", `${countIn("")} questions`, "bank")}
+        ${tile("exam", "#ef8a3c", "Exam builder", "Timed mock from the bank", "mock")}
+        ${tile("papers", "#e0524a", "Past papers", papers ? `${papers} paper${papers === 1 ? "" : "s"}` : "From Classroom and ManageBac", "papers")}
+        ${tile("log", "#9b6cf0", "Log a paper", "Score a paper done elsewhere", "log")}
+      </div></section>
+      <section class="sec"><h3 class="sech">Learn</h3><div class="tiles">
+        ${tile("blurt", "#e8b33a", "Blurt", "Mind map from memory", "blurt")}
+        ${tile("explain", "#3cb6a4", "Explain it simply", "The Feynman technique", "feynman")}
+        ${tile("notes", "#4f9be8", "Notes and videos", reading ? `${reading} resource${reading === 1 ? "" : "s"}` : "Your class materials", "notes")}
+      </div></section>
+      <section class="sec"><h3 class="sech">Review</h3><div class="tiles">
+        ${tile("cards", "#4fbf7a", "Flashcards", cards ? `${due} due, ${cards} cards` : "No cards yet", "cards")}
+        ${weak ? tile("drill", "#e0524a", "Weakest topic", `${weak.topic}, ${weak.pct}%`, "drill") : ""}
+      </div></section>`;
+    const topics = `<div class="tlist">${topicsOf(subject).map(t => `<div class="trow"><span class="tn">${esc(t)} ${badge(t)}</span><span class="tacts">
         <button type="button" class="btn ghost sm" data-go="questions" data-t="${esc(t)}">Questions${countIn(t) ? ` <span class="muted num">${countIn(t)}</span>` : ""}</button>
         <button type="button" class="btn ghost sm" data-go="blurt" data-t="${esc(t)}">Blurt</button>
         <button type="button" class="btn ghost sm" data-go="feynman" data-t="${esc(t)}">Explain</button></span></div>`).join("")
-        || `<div class="calm">No topics for this subject yet. Add them in Settings.</div>`}</div>
-      <p class="small muted" style="margin-top:14px"><b>Questions</b>: answer, then mark yourself. <b>Blurt</b>: dump everything you remember as a mind map. <b>Explain</b>: the Feynman technique, explaining it simply to find your gaps.</p>`;
-    $("prHome").querySelectorAll("[data-s]").forEach(b => b.onclick = () => { subject = b.dataset.s; drawHome(); });
+        || `<div class="calm">No topics for this subject yet. Add them in Settings.</div>`}</div>`;
+    $("prHome").innerHTML = `
+      <header class="hero">
+        <div class="hero-row">
+          <h1>${esc(sub.name)} <span>${esc(sub.level || "")}</span></h1>
+          <button type="button" class="goal" id="prGoal" title="Your peak now, and your target (click to change)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20l7-12 4 6 3-4 4 10z"/></svg>
+            <span class="num">${r.placement ? "–" : r.grade}</span><span class="arr">›</span><span class="num">${target}</span></button>
+        </div>
+        <nav class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="tools" aria-selected="${tab === "tools"}">Resources</button>
+          <button type="button" role="tab" data-tab="topics" aria-selected="${tab === "topics"}">Topics and progress</button>
+        </nav>
+      </header>
+      ${live ? `<div class="resume"><span>You have a ${esc(Study.subName(live.subject))} mock ${live.stage === "exam" ? "in progress" : "waiting to be marked"}.</span><button class="btn red sm" type="button" id="prResume">Continue</button></div>` : ""}
+      ${tab === "tools" ? tools : topics}`;
+    $("prHome").querySelectorAll("[data-tab]").forEach(b => b.onclick = () => { tab = b.dataset.tab; drawHome(); });
     $("prHome").querySelectorAll("[data-go]").forEach(b => b.onclick = () => go(b.dataset.go, b.dataset.t));
+    $("prGoal").onclick = () => { sub.target = target >= 7 ? 4 : target + 1; Study.save(); drawHome(); };
+    const acts = {
+      bank: () => go("questions", ""), mock: () => go("mock"), blurt: () => go("blurt", topic || ""), feynman: () => go("feynman", topic || ""),
+      papers: () => Study.openResources(subject), notes: () => Study.openResources(subject), log: () => Study.openLog(subject),
+      cards: () => Study.openReview(subject), drill: () => go("questions", weak.topic),
+    };
+    $("prHome").querySelectorAll("[data-act]").forEach(b => b.onclick = acts[b.dataset.act]);
     if ($("prResume")) $("prResume").onclick = () => { subject = live.subject; go("mock"); };
+  }
+  // the subject list in the sidebar
+  function sidebar() {
+    const v = location.hash.slice(1).split("/")[0] === "practice";
+    $("sideSubs").innerHTML = Study.graded().map(s => `<a href="#practice/${encodeURIComponent(s.id)}" data-v="practice" data-s="${esc(s.id)}" ${v && s.id === subject ? 'aria-current="page"' : ""}><span>${esc(s.name)}</span></a>`).join("");
   }
 
   // ---------- questions ----------
@@ -474,23 +533,30 @@
   }
 
   // ---------- public ----------
-  let started = false;
+  let started = false, showClick = false;
+  // clicking the subject you're already in takes you back to its page
+  $("sideSubs").addEventListener("click", e => { const a = e.target.closest("[data-s]"); if (a && a.dataset.s === subject && location.hash.startsWith("#practice")) { if (!busy()) go("home"); } });
   window.Practice = {
-    show() {
+    show(id) {
       refreshBank();
+      if (id && id !== subject && Study.graded().some(s => s.id === id)) {
+        if (busy()) { Study.setStatus("Finish or abandon what you're doing first."); location.hash = "#practice/" + encodeURIComponent(subject); return; }
+        subject = id; topic = ""; mode = "home"; tab = "tools";
+      } else if (id && id === subject && mode !== "home" && !busy() && showClick) mode = "home";
       if (!started) { started = true; if (P().live?.stage === "exam") { mode = "mock"; subject = P().live.subject; } }
-      frame(); body();
+      showClick = false; frame(); body(); sidebar();
     },
+    sidebar,
     // called whenever the lobby redraws: keep things current, never wipe work in progress
     render() {
-      refreshBank();
+      refreshBank(); ensureSubject(); sidebar();
       if (!$("v-practice").classList.contains("on")) return;
       frame();
       if (mode === "home") drawHome();
       if (mode === "mock" && !P().live) drawMock();
       if (mode !== "home") drawPast();
     },
-    open(m, sub, t) { subject = sub; location.hash = "#practice"; go(m, t || ""); },
+    open(m, sub, t) { subject = sub; location.hash = "#practice/" + encodeURIComponent(sub); go(m, t || ""); },
     // a task for Today when practice shows a weak topic
     drillTask() {
       refreshBank();

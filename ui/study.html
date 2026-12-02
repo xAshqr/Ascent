@@ -7,18 +7,21 @@
 <link rel="stylesheet" href="study.css">
 </head>
 <body>
-<div class="wrap">
-  <header class="top">
-    <div class="brand">Study</div>
-    <nav class="views" aria-label="Study sections">
-      <a href="#lobby" data-v="lobby">Lobby</a>
-      <a href="#practice" data-v="practice">Practice</a>
-      <a href="#review" data-v="review">Flashcards<span class="badge" id="dueBadge" hidden></span></a>
-      <a href="#resources" data-v="resources">Resources<span class="badge" id="inboxBadge" hidden></span></a>
-    </nav>
+<div class="app">
+<aside class="side">
+  <div class="brand"><svg class="logo" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 27 L12 9 L17 17 L21 11 L30 27 Z"/><path class="snow" d="M12 9 L15 14.4 L12.8 13.4 L10.6 15.2 Z"/></svg>Study</div>
+  <nav class="views" aria-label="Study sections">
+    <a href="#lobby" data-v="lobby"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg><span>Lobby</span></a>
+    <div class="grp"><span class="grp-h"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h5v17H6a2 2 0 0 0-2 2zM20 5a2 2 0 0 0-2-2h-5v17h5a2 2 0 0 1 2 2z"/></svg><span>My subjects</span></span><div id="sideSubs"></div></div>
+    <a href="#review" data-v="review"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 3h12a2 2 0 0 1 2 2v12"/></svg><span>Flashcards</span><span class="badge" id="dueBadge" hidden></span></a>
+    <a href="#resources" data-v="resources"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>Resources</span><span class="badge" id="inboxBadge" hidden></span></a>
+  </nav>
+  <div class="side-foot">
+    <a href="#setup" data-v="setup"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Settings</span></a>
     <span class="status" id="status" role="status">Loading…</span>
-    <a class="gear" href="#setup" data-v="setup" title="Settings">Settings</a>
-  </header>
+  </div>
+</aside>
+<div class="wrap">
 
   <!-- LOBBY -->
   <section class="view" id="v-lobby">
@@ -81,7 +84,7 @@
   <!-- PRACTICE -->
   <section class="view" id="v-practice">
     <div id="prHome"></div>
-    <div class="crumb" id="prCrumb" hidden><button type="button" class="back" id="prBack">← Practice</button><span id="prWhere"></span></div>
+    <div class="crumb" id="prCrumb" hidden><button type="button" class="back" id="prBack">← Practice</button><span id="prWhere"></span><select id="prTopicSel" aria-label="Topic"></select></div>
     <p class="small muted pr-about" id="prAbout" hidden></p>
 
     <!-- questions -->
@@ -277,6 +280,7 @@
       </div>
     </div>
   </section>
+</div>
 </div>
 
 <script src="syllabus.js"></script>
