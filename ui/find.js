@@ -20,7 +20,8 @@
   input.placeholder = "Find on page"; input.setAttribute("aria-label", "Find on page"); input.spellcheck = false;
   const count = el("span", "min-width:64px;text-align:right;color:" + C.muted + ";font-variant-numeric:tabular-nums");
   count.setAttribute("aria-live", "polite");
-  const prev = button("‹", "Previous match (⇧⌘G)"), next = button("›", "Next match (⌘G)"), close = button("✕", "Close (Esc)");
+  const win = /Windows/.test(navigator.userAgent);
+  const prev = button("‹", win ? "Previous match (Ctrl+Shift+G)" : "Previous match (⇧⌘G)"), next = button("›", win ? "Next match (Ctrl+G)" : "Next match (⌘G)"), close = button("✕", "Close (Esc)");
   bar.append(input, count, prev, next, close); root.append(bar);
 
   function el(tag, css) { const e = document.createElement(tag); e.style.cssText = css; return e; }

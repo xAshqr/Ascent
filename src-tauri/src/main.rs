@@ -23,6 +23,7 @@ mod suggest;
 mod sync;
 mod tabs;
 mod updates;
+mod winkeys;
 
 use serde::{Deserialize, Serialize};
 use std::{
@@ -746,11 +747,12 @@ fn main() {
             let size = window
                 .inner_size()?
                 .to_logical::<f64>(window.scale_factor()?);
-            window.add_child(
+            let ui = window.add_child(
                 WebviewBuilder::new("ui", WebviewUrl::App("index.html".into())),
                 LogicalPosition::new(0.0, 0.0),
                 LogicalSize::new(size.width, size.height),
             )?;
+            winkeys::hook(&handle, &ui);
 
             // Bring back the tabs from last time, or open the home page
             if saved_tabs.is_empty() {

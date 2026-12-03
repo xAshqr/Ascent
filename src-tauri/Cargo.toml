@@ -19,3 +19,8 @@ base64 = "0.22"
 # the gate: listing and closing game processes, and knowing what "today" is
 sysinfo = "0.33"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+
+# Windows: catching Ctrl shortcuts inside WebView2 (winkeys.rs); versions match Tauri's own
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }

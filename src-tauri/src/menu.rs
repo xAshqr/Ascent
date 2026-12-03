@@ -5,7 +5,13 @@ use super::*;
 // ---------- menu (Safari-style shortcuts that work even when a website has focus) ----------
 
 pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
+    winkeys::MENU_KEYS.lock().unwrap().clear();
     let item = |id: &str, text: &str, accel: &str| {
+        // the same shortcuts as Ctrl keys inside webviews on Windows (winkeys.rs)
+        winkeys::MENU_KEYS
+            .lock()
+            .unwrap()
+            .push((id.to_string(), accel.to_string()));
         MenuItemBuilder::with_id(id, text)
             .accelerator(accel)
             .build(app)
@@ -157,9 +163,14 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     app.set_menu(menu)?;
 
-    app.on_menu_event(|app, event| {
-        let id = event.id().as_ref().to_string();
-        match id.as_str() {
+    app.on_menu_event(|app, event| run_action(app, event.id().as_ref()));
+    Ok(())
+}
+
+/// What a menu item (or its shortcut) does.
+pub(crate) fn run_action(app: &AppHandle, id: &str) {
+    {
+        match id {
             "quit" => {
                 if gate::may_quit(app) {
                     app.exit(0);
@@ -204,7 +215,7 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             "find" | "find_next" | "find_prev" => {
                 if let Some(wv) = active_webview(app) {
                     let _ = wv.set_focus();
-                    let js = match id.as_str() {
+                    let js = match id {
                         "find" => FIND_JS.to_string(),
                         "find_next" => format!("window.__ascentFind ? window.__ascentFind.next(1) : (function(){{{FIND_JS}}})()"),
                         _ => format!("window.__ascentFind ? window.__ascentFind.next(-1) : (function(){{{FIND_JS}}})()"),
@@ -283,7 +294,11 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
                     let _ = app.emit_to(
                         "ui",
                         "toast",
-                        if cleared { "Cache and website data cleared" } else { "Couldn't clear website data" },
+                        if cleared {
+                            "Cache and website data cleared"
+                        } else {
+                            "Couldn't clear website data"
+                        },
                     );
                 }
             }
@@ -293,7 +308,11 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
                 let _ = app.emit_to(
                     "ui",
                     "toast",
-                    if on { "New tabs identify as Safari" } else { "New tabs use WebKit's own identity" },
+                    if on {
+                        "New tabs identify as Safari"
+                    } else {
+                        "New tabs use WebKit's own identity"
+                    },
                 );
             }
             "focus_toggle" => {
@@ -358,6 +377,5 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             }
             _ => {}
         }
-    });
-    Ok(())
+    }
 }

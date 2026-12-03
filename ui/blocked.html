@@ -68,5 +68,6 @@ if (anyway) anyway.onclick = async () => {
   try { await window.__TAURI__.core.invoke("allow_site", { url }); } catch (e) { anyway.textContent = String(e); }
 };
 </script>
+<script src="keys.js"></script>
 </body>
 </html>

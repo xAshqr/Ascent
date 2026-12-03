@@ -336,5 +336,6 @@ window.__TAURI__.event.listen("calendar", loadWeek);
 window.__TAURI__.event.listen("gate", () => invoke("gate_state").then(drawGateLink).catch(() => {}));
 loadWeek();
 </script>
+<script src="keys.js"></script>
 </body>
 </html>

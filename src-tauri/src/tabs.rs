@@ -293,13 +293,14 @@ pub(crate) fn open_tab_with(
         builder
     };
 
-    window
+    let wv = window
         .add_child(
             builder,
             LogicalPosition::new(0.0, 80.0),
             LogicalSize::new(800.0, 600.0),
         )
         .map_err(|e| e.to_string())?;
+    winkeys::hook(app, &wv);
     activate(app, id);
     Ok(id)
 }
@@ -678,11 +679,13 @@ pub(crate) fn show_panel(app: &AppHandle, url: &str) {
                     .on_new_window(move |url, _| handle_new_window(&new_window_app, url, None));
                 #[cfg(target_os = "macos")]
                 let builder = builder.user_agent(SAFARI_UA);
-                let _ = window.add_child(
+                if let Ok(wv) = window.add_child(
                     builder,
                     LogicalPosition::new(0.0, 80.0),
                     LogicalSize::new(geometry::PANEL_W, 600.0),
-                );
+                ) {
+                    winkeys::hook(app, &wv);
+                }
             }
         }
         Some(panel) => {
