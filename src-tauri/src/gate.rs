@@ -123,7 +123,8 @@ impl Default for Rules {
             enabled: cfg!(windows),
             groups: GROUPS.iter().map(|g| g.id.to_string()).collect(),
             custom: Vec::new(),
-            rest_days: Vec::new(),
+            // Thursday (home early, back to school later) and the weekend
+            rest_days: vec![3, 5, 6],
         }
     }
 }
@@ -611,8 +612,8 @@ pub fn gate_rules(app: AppHandle, rules: Rules) -> Result<serde_json::Value, Str
     rules.rest_days.retain(|d| *d < 7);
     rules.rest_days.sort_unstable();
     rules.rest_days.dedup();
-    if rules.rest_days.len() > 2 {
-        return Err("Two rest days a week at most.".into());
+    if rules.rest_days.len() > 3 {
+        return Err("Three rest days a week at most.".into());
     }
     let gate = app.state::<Gate>();
     let now_applies = {
@@ -965,6 +966,22 @@ mod tests {
         assert!(site_blocked(&r, "www.roblox.com"));
         assert!(site_blocked(&r, "web.roblox.com"));
         assert!(!site_blocked(&r, "notroblox.com"));
+    }
+
+    #[test]
+    fn rest_days_start_as_thursday_and_the_weekend() {
+        assert_eq!(Rules::default().rest_days, vec![3, 5, 6]);
+        let mut f = file(&[("bio", "Biology")]);
+        f.rules = Rules {
+            enabled: true,
+            ..Rules::default()
+        };
+        // Thu 3 Dec 2026, Sat, Sun: open; Mon: locked
+        assert!(!decide(&f, "2026-12-03", 3, &json!({}), true).locked);
+        assert!(!decide(&f, "2026-12-05", 5, &json!({}), true).locked);
+        assert!(!decide(&f, "2026-12-06", 6, &json!({}), true).locked);
+        f.plan_day = "2026-12-07".into();
+        assert!(decide(&f, "2026-12-07", 0, &json!({}), true).locked);
     }
 
     #[test]
