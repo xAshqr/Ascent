@@ -5,8 +5,9 @@ use super::*;
 // ---------- study lobby ----------
 
 /// The lobby's saved data (null the first time) and the pages waiting in the inbox.
+/// async: the file can be megabytes, and sync reads it every minute, so not on the window's thread
 #[tauri::command]
-pub fn study_load(app: AppHandle) -> serde_json::Value {
+pub async fn study_load(app: AppHandle) -> serde_json::Value {
     let st = app.state::<AppState>();
     let data = fs::read_to_string(&st.study_path)
         .ok()
@@ -19,10 +20,13 @@ pub fn study_load(app: AppHandle) -> serde_json::Value {
 /// Saves the lobby's data. The previous version is kept as study.prev.json, and the file is
 /// written to a temporary name first, so a crash mid-save can't leave a half-written file.
 #[tauri::command]
-pub fn study_save(app: AppHandle, data: serde_json::Value) -> Result<(), String> {
+pub async fn study_save(app: AppHandle, data: serde_json::Value) -> Result<(), String> {
     if !data.is_object() {
         return Err("Nothing to save".into());
     }
+    // one save at a time: they share the temporary file
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _one = SAVING.lock().unwrap();
     let st = app.state::<AppState>();
     let path = &st.study_path;
     if let Some(dir) = path.parent() {

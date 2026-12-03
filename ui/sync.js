@@ -107,6 +107,33 @@ const AscentCloud = (() => {
       },
     };
   }
+  /** AscentSync.run in a Web Worker (sync-worker.js), so the page stays responsive; falls back
+   *  to running it here if workers aren't available. */
+  let worker = null, runs = 0, noWorker = false;
+  function runOffThread(io) {
+    if (noWorker || typeof Worker === "undefined") return AscentSync.run(io);
+    try { worker = worker || new Worker("sync-worker.js"); } catch { return AscentSync.run(io); }
+    const w = worker, id = ++runs;
+    return new Promise((resolve, reject) => {
+      const onMsg = async e => {
+        const m = e.data;
+        if (m.done === id) { w.removeEventListener("message", onMsg); w.removeEventListener("error", onErr); m.error ? reject(new Error(m.error)) : resolve(m.value); return; }
+        if (!m.name) return;
+        try { w.postMessage({ reply: m.id, value: await io[m.name](...m.args) }); }
+        catch (err) { w.postMessage({ reply: m.id, error: String((err && err.message) || err) }); }
+      };
+      // the worker couldn't load (some webviews refuse them): do it here instead, from now on
+      const onErr = () => {
+        w.removeEventListener("message", onMsg); w.removeEventListener("error", onErr);
+        noWorker = true; worker = null;
+        AscentSync.run(io).then(resolve, reject);
+      };
+      w.addEventListener("message", onMsg);
+      w.addEventListener("error", onErr);
+      w.postMessage({ start: id });
+    });
+  }
+
   let running = null;
   /** Syncs once. docIO: { load() → study data or null, save(data) }. Several calls at once share one run. */
   function syncNow(docIO) {
@@ -116,7 +143,7 @@ const AscentCloud = (() => {
       if (!st.url || !st.refresh) return { skipped: true };
       try {
         const a = api(st, await accessToken(st));
-        const res = await AscentSync.run({
+        const res = await runOffThread({
           getState: async () => ({ cursor: st.cursor || 0, shadow: st.shadow || {}, started: !!st.started, device: st.device }),
           setState: async s => { await patchState({ cursor: s.cursor, shadow: s.shadow, started: true }); },
           loadDoc: docIO.load, saveDoc: docIO.save, pull: a.pull, push: a.push, now: () => Date.now(),
