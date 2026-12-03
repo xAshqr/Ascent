@@ -175,6 +175,7 @@ body.vertical #bar { top: 0; }
 
 <script src="sync-logic.js"></script>
 <script src="sync.js"></script>
+<script src="calendar-share.js"></script>
 <script>
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
@@ -582,9 +583,38 @@ invoke("get_state").then(render);
 
 // ---- sync across devices (set up in the Study lobby: Setup → Sync). Runs here because this page is always open.
 (() => {
-  const loop = AscentCloud.startLoop(AscentCloud.appDoc, err => window.__TAURI__.event.emit("sync_status", err ? String(err.message || err) : "").catch(() => {}));
+  const { emit } = window.__TAURI__.event;
+  let loop = null, sharing = false;
+  // Deadlines for the iPhone: copy what's coming up into the synced data, and take ticks made on
+  // the phone into this Mac's own list (calendar-share.js). Only once sync is set up.
+  async function shareCalendar() {
+    if (sharing) return;
+    sharing = true;
+    try {
+      if (!(await AscentCloud.getState()).refresh) return;
+      const cal = await invoke("calendar_data");
+      const doc = (await invoke("study_load")).data;
+      if (!doc || !cal) return;
+      const flips = doneToApply(doc, cal.done);
+      for (const uid of flips) await invoke("toggle_done", { uid });
+      const mac = flips.length ? (await invoke("calendar_data")).done : cal.done;
+      if (flips.length) emit("calendar").catch(() => {});
+      const next = withCalendar(doc, calendarSnapshot(cal, Date.now()), mac);
+      if (next) {
+        await invoke("study_save", { data: next });
+        emit("study_synced").catch(() => {}); // open pages merge it in
+        loop && loop.soon();
+      }
+    } catch (e) { console.log("[sync] sharing deadlines:", e); }
+    finally { sharing = false; }
+  }
+  loop = AscentCloud.startLoop(AscentCloud.appDoc, (err, res) => {
+    emit("sync_status", err ? String(err.message || err) : "").catch(() => {});
+    if (!err && res && !res.skipped) shareCalendar();
+  });
   listen("sync_now", () => loop.now());
   listen("study_changed", () => loop.soon());
+  listen("calendar", () => setTimeout(shareCalendar, 1500));
 })();
 </script>
 </body>

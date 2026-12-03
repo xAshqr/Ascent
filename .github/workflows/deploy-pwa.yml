@@ -1,0 +1,34 @@
+# Publishes the iPhone web app (pwa/ plus the shared logic from ui/) to GitHub Pages.
+# Once: repository Settings → Pages → Build and deployment → Source: "GitHub Actions".
+name: deploy-pwa
+on:
+  push:
+    branches: [main]
+    paths: ["pwa/**", "ui/*.js", ".github/workflows/deploy-pwa.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the app together
+        run: sh pwa/build.sh
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4

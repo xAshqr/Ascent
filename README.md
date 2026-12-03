@@ -80,6 +80,10 @@ Settings are in `gate.json` in the data folder.
 Appearance (light/dark/auto) and accent colour are in the View menu. Distraction blocking for the Study workspace is in the Workspace menu.
 | ⌘⇧] / ⌘⇧[ | Next / previous tab |
 
+## On the iPhone
+
+`pwa/` is a web app for revising on the go: Today (top 3, the plan, what's due), flashcard review, practice questions, blurting and a focus timer, on the same synced data. Setup and details: `pwa/README.md`.
+
 ## Where data lives
 
 `~/Library/Application Support/com.adibnaufal.ascent/`: `store.json` (bookmarks, history, downloads, open tabs) and the phishing/malware lists. `study.json` is the Study lobby, `sync.json` this device's sync sign-in and bookkeeping.

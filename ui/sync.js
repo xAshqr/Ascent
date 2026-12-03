@@ -25,16 +25,26 @@ const AscentCloud = (() => {
   }
 
   // ---------- this device's sync state: project, sign-in, bookkeeping ----------
+  // In a browser it's kept in localStorage, unless the page provides a roomier store with
+  // useStore({ get() → object, set(object) }) (the iPhone web app uses IndexedDB).
+  let store = null, queue = Promise.resolve();
+  function useStore(s) { store = s; }
   async function getState() {
     if (tauri) return (await tauri.core.invoke("sync_state", { patch: null })) || {};
+    if (store) return (await store.get()) || {};
     try { return JSON.parse(localStorage.getItem(STORE_KEY) || "{}"); } catch { return {}; }
   }
-  async function patchState(p) {
+  function patchState(p) {
     if (tauri) return tauri.core.invoke("sync_state", { patch: p });
-    const s = await getState();
-    for (const k of Object.keys(p)) { if (p[k] === null) delete s[k]; else s[k] = p[k]; }
-    localStorage.setItem(STORE_KEY, JSON.stringify(s));
-    return s;
+    // one read-modify-write at a time
+    const run = queue.then(async () => {
+      const s = await getState();
+      for (const k of Object.keys(p)) { if (p[k] === null) delete s[k]; else s[k] = p[k]; }
+      if (store) await store.set(s); else localStorage.setItem(STORE_KEY, JSON.stringify(s));
+      return s;
+    });
+    queue = run.catch(() => {});
+    return run;
   }
   const deviceId = () => (tauri ? "app-" : "web-") + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
   const projectUrl = u => String(u || "").trim().replace(/\/+$/, "");
@@ -139,5 +149,5 @@ const AscentCloud = (() => {
     return { now: go, soon: () => { clearTimeout(soonTimer); soonTimer = setTimeout(go, 4000); } };
   }
 
-  return { getState, patchState, signIn, signUp, signOut, syncNow, startLoop, appDoc };
+  return { useStore, getState, patchState, signIn, signUp, signOut, syncNow, startLoop, appDoc };
 })();

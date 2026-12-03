@@ -18,12 +18,15 @@
   // by record before saving, so neither side's changes are lost.
   let saveTimer = null, BASE = null;
   const clone = d => JSON.parse(JSON.stringify(d));
-  const docOf = () => ({ version: 3, profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources,
+  // keys this page doesn't use itself (like the deadlines shared for the iPhone) are kept as they are
+  const KNOWN = ["version", "profile", "sessions", "cards", "activity", "resources", "revlog", "classMap", "classesConfirmed", "classes", "pending", "dismissed", "lastSync", "practice"];
+  const extraOf = d => Object.fromEntries(Object.entries(d || {}).filter(([k]) => !KNOWN.includes(k)));
+  const docOf = () => ({ ...S.extra, version: 3, profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources,
     revlog: S.revlog, classMap: S.classMap, classesConfirmed: S.classesConfirmed, classes: S.classes, pending: S.pending, dismissed: S.dismissed, lastSync: S.lastSync, practice: S.practice });
   function fromDoc(d) {
     return { profile: d.profile || starterProfile(), sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [],
       classMap: d.classMap || {}, classesConfirmed: d.classesConfirmed || [], classes: d.classes || [], pending: d.pending || [], dismissed: d.dismissed || [], lastSync: d.lastSync || 0,
-      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [], confidence: {} }, d.practice || {}) };
+      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [], confidence: {} }, d.practice || {}), extra: extraOf(d) };
   }
   function adopt(d) {
     Object.assign(S, fromDoc(d));

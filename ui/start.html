@@ -318,6 +318,16 @@ document.getElementById("weekBody").addEventListener("change", async e => {
   const nowDone = await invoke("toggle_done", { uid: t.dataset.uid });
   CAL.done = nowDone ? [...CAL.done, t.dataset.uid] : CAL.done.filter(u => u !== t.dataset.uid);
   drawWeek();
+  // tell your other devices (the deadlines shared for the iPhone carry the ticks)
+  try {
+    const d = (await invoke("study_load")).data;
+    if (d && d.calendar) {
+      d.calendar.done = Object.assign({}, d.calendar.done, { [t.dataset.uid]: nowDone });
+      await invoke("study_save", { data: d });
+      window.__TAURI__.event.emit("study_synced").catch(() => {});
+      window.__TAURI__.event.emit("study_changed").catch(() => {});
+    }
+  } catch {}
 });
 document.getElementById("prev").onclick = () => { weekOffset--; drawWeek(); };
 document.getElementById("next").onclick = () => { weekOffset++; drawWeek(); };

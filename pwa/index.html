@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Ascent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#f3f6f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0e151b" media="(prefers-color-scheme: dark)">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="app.css">
+<title>Ascent</title>
+</head>
+<body>
+<main id="app">
+  <!-- signing in: the phone has no data of its own until the first sync -->
+  <section class="view" id="v-setup">
+    <div class="hero"><img src="icons/icon-180.png" alt="" width="64" height="64"><h1>Ascent</h1><p class="muted">Revision on the go. Your flashcards, practice and deadlines come from Ascent on your Mac through sync.</p></div>
+    <form id="setupForm" class="card form" autocomplete="on">
+      <label>Supabase project URL<input id="suUrl" type="url" inputmode="url" placeholder="https://….supabase.co" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+      <label>Publishable key<input id="suKey" type="text" placeholder="sb_publishable_… or the anon key" autocapitalize="off" autocorrect="off" spellcheck="false" required></label>
+      <label>Email<input id="suEmail" type="email" autocomplete="username" required></label>
+      <label>Password<input id="suPass" type="password" autocomplete="current-password" required></label>
+      <button class="btn" type="submit" id="suGo">Sign in</button>
+      <p class="msg" id="suMsg"></p>
+      <p class="small muted">Use the same details as Ascent on your Mac (Study lobby → Setup → Sync across devices). Tip: copy the URL and key there and AirDrop them, or open this page on the Mac first.</p>
+    </form>
+  </section>
+
+  <section class="view" id="v-loading"><div class="center"><div class="spinner"></div><p id="loadMsg">Getting your data…</p></div></section>
+
+  <section class="view" id="v-today">
+    <header class="top"><div><div class="date" id="tDate"></div><h1>Today</h1></div><a href="#settings" class="sync" id="syncChip" aria-label="Sync"><span class="dot"></span><span id="syncTxt"></span></a></header>
+    <div id="tProgress"></div>
+    <h2>Top 3</h2>
+    <div id="tTasks" class="list"></div>
+    <h2 id="planHead">Today's plan</h2>
+    <div id="tPlan"></div>
+    <h2>Coming up</h2>
+    <div id="tDue"></div>
+  </section>
+
+  <section class="view" id="v-review">
+    <header class="top"><h1>Review</h1><select id="rvSub" aria-label="Subject"></select></header>
+    <p class="muted small" id="rvCount"></p>
+    <div id="flash"></div>
+    <div class="rate" id="rate" hidden>
+      <button data-r="again"><b>Again</b><span data-l="again"></span></button>
+      <button data-r="hard"><b>Hard</b><span data-l="hard"></span></button>
+      <button data-r="good"><b>Good</b><span data-l="good"></span></button>
+      <button data-r="easy"><b>Easy</b><span data-l="easy"></span></button>
+    </div>
+    <div class="row center-row"><button class="btn" id="showBtn" hidden>Show answer</button></div>
+    <div class="row center-row"><button class="link" id="undoBtn" hidden>Undo</button><button class="link" id="flagBtn" hidden>This card is wrong</button></div>
+  </section>
+
+  <section class="view" id="v-practice">
+    <header class="top"><h1>Practice</h1></header>
+    <div class="chips" id="prSubs"></div>
+    <select id="prTopic" aria-label="Topic"></select>
+    <p class="small muted" id="prHint"></p>
+    <div id="prQ"></div>
+  </section>
+
+  <section class="view" id="v-blurt">
+    <header class="top"><h1>Blurt</h1></header>
+    <div id="blBody"></div>
+  </section>
+
+  <section class="view" id="v-focus">
+    <header class="top"><h1>Focus</h1></header>
+    <div id="fcBody"></div>
+  </section>
+
+  <section class="view" id="v-settings">
+    <header class="top"><h1>Sync</h1></header>
+    <div class="card" id="stBody"></div>
+  </section>
+</main>
+
+<nav class="tabs" id="tabs" hidden>
+  <a href="#today" data-v="today"><svg viewBox="0 0 24 24"><path d="M3 20 10 7l4 6 2-3 5 10z"/></svg>Today</a>
+  <a href="#review" data-v="review"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="12" rx="2"/><path d="M8 20h8"/></svg>Review<span class="badge" id="dueBadge" hidden></span></a>
+  <a href="#practice" data-v="practice"><svg viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5z"/><path d="m9 13 2 2 4-4"/></svg>Practice</a>
+  <a href="#blurt" data-v="blurt"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/><circle cx="5" cy="6" r="1.8"/><circle cx="19" cy="7" r="1.8"/><circle cx="6" cy="18" r="1.8"/><circle cx="18" cy="18" r="1.8"/><path d="m6.4 7.2 3.8 3.4M17.5 8l-3.6 2.8M7.4 16.8l2.8-3M16.6 16.8l-2.8-3"/></svg>Blurt</a>
+  <a href="#focus" data-v="focus"><svg viewBox="0 0 24 24"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M10 2h4"/></svg>Focus</a>
+</nav>
+<div id="toast" role="status"></div>
+
+<script src="syllabus.js"></script>
+<script src="subtopics.js"></script>
+<script src="fsrs.js"></script>
+<script src="study-logic.js"></script>
+<script src="practice-bank.js"></script>
+<script src="practice-logic.js"></script>
+<script src="sync-logic.js"></script>
+<script src="sync.js"></script>
+<script src="calendar-share.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
