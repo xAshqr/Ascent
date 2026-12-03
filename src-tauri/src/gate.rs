@@ -1031,6 +1031,7 @@ mod tests {
     #[test]
     fn nothing_locks_before_the_start_time() {
         let mut f = file(&[("bio", "Biology")]);
+        f.plan_day = "2026-12-04".into();
         f.rules.starts_at = 15 * 60;
         // Friday 00:30, still playing from Thursday night: open
         let s = decide_at(&f, "2026-12-04", 4, 30, &json!({}), true);
