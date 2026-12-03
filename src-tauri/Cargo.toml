@@ -18,6 +18,8 @@ ureq = "2"
 base64 = "0.22"
 # the gate: listing and closing game processes, and knowing what "today" is
 sysinfo = "0.33"
+# keeping the sync sign-in in the Mac Keychain / Windows Credential Manager, not in a file
+keyring = { version = "3", features = ["apple-native", "windows-native"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
 # Windows: catching Ctrl shortcuts inside WebView2 (winkeys.rs); versions match Tauri's own

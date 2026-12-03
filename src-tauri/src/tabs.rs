@@ -270,6 +270,11 @@ pub(crate) fn open_tab_with(
                     }
                 };
                 save_store(&st);
+                if success {
+                    if let Some(p) = path.as_ref().or(planned.as_ref()) {
+                        mark_from_internet(p, url.as_str());
+                    }
+                }
                 let _ = app.emit("downloads", if success { "done" } else { "failed" });
                 let msg = match (success, path.or(planned)) {
                     (true, Some(p)) => format!(

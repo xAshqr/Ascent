@@ -86,7 +86,7 @@ Appearance (light/dark/auto) and accent colour are in the View menu. Distraction
 
 ## Where data lives
 
-`~/Library/Application Support/com.adibnaufal.ascent/`: `store.json` (bookmarks, history, downloads, open tabs) and the phishing/malware lists. `study.json` is the Study lobby, `sync.json` this device's sync sign-in and bookkeeping.
+`~/Library/Application Support/com.adibnaufal.ascent/`: `store.json` (bookmarks, history, downloads, open tabs) and the phishing/malware lists. `study.json` is the Study lobby, `sync.json` this device's sync bookkeeping. The sync sign-in itself is in the Mac Keychain (Windows: Credential Manager) under "com.adibnaufal.ascent.sync", not in a file; the first launch after an update may ask to allow access to it.
 
 ## Sync across devices
 
@@ -94,7 +94,7 @@ Study data syncs between your Mac, PC and iPhone through your own free Supabase 
 
 ## Protection
 
-Every site is checked against public phishing and malware domain lists ([malware-filter](https://gitlab.com/malware-filter) by curben, CC BY-SA 4.0), refreshed twice a day. Matching happens on your Mac; nothing you browse is sent anywhere.
+Every site is checked against public phishing and malware domain lists ([malware-filter](https://gitlab.com/malware-filter) by curben, CC BY-SA 4.0), refreshed twice a day. Matching happens on your Mac; nothing you browse is sent anywhere. Finished downloads are marked as coming from the internet (the Mac's quarantine flag, Windows' Mark of the Web), so macOS checks a downloaded app before it first opens and SmartScreen checks programs on Windows.
 
 ## Tests
 

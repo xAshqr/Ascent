@@ -147,3 +147,48 @@ pub(crate) fn protection_loop(app: AppHandle) {
         std::thread::sleep(Duration::from_secs(3600));
     }
 }
+
+// ---------- downloads ----------
+
+/// Marks a finished download as coming from the internet, as Safari and Edge do. On the Mac
+/// that's the quarantine flag: macOS then checks a downloaded app's signature and asks before
+/// opening it for the first time. On Windows it's the Mark of the Web: SmartScreen and Office's
+/// Protected View check the file before it runs or opens.
+pub(crate) fn mark_from_internet(path: &std::path::Path, url: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = url;
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let value = format!("0081;{secs:08x};Ascent;");
+        match std::process::Command::new("/usr/bin/xattr")
+            .args(["-w", "com.apple.quarantine", &value])
+            .arg(path)
+            .status()
+        {
+            Ok(s) if s.success() => {}
+            other => println!("[download] couldn't mark {path:?} as downloaded: {other:?}"),
+        }
+    }
+    #[cfg(windows)]
+    {
+        // Zone 3 = Internet. Written as an alternate stream on the file, like browsers do.
+        let mut stream = path.as_os_str().to_owned();
+        stream.push(":Zone.Identifier");
+        let host_url = if url.starts_with("http://") || url.starts_with("https://") {
+            format!("HostUrl={url}\r\n")
+        } else {
+            String::new()
+        };
+        let body = format!("[ZoneTransfer]\r\nZoneId=3\r\n{host_url}");
+        if let Err(e) = fs::write(&stream, body) {
+            println!("[download] couldn't mark {path:?} as downloaded: {e}");
+        }
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    {
+        let _ = (path, url);
+    }
+}

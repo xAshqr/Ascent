@@ -24,24 +24,122 @@ fn read_state(path: &std::path::Path) -> serde_json::Map<String, serde_json::Val
         .unwrap_or_default()
 }
 
+/// Where the sign-in lives instead of sync.json: the refresh token (which can sign in again for
+/// weeks) in the Mac Keychain or Windows Credential Manager, the hour-long access token only in
+/// memory. Loaded from the credential store once per run, so macOS asks at most once.
+struct Secrets {
+    loaded: bool,
+    refresh: Option<String>,
+    access: Option<String>,
+}
+static SECRETS: Mutex<Secrets> = Mutex::new(Secrets {
+    loaded: false,
+    refresh: None,
+    access: None,
+});
+
+fn keychain_entry() -> Option<keyring::Entry> {
+    keyring::Entry::new("com.adibnaufal.ascent.sync", "refresh-token").ok()
+}
+
+/// The saved refresh token. Err if the credential store couldn't be read.
+fn keychain_get() -> Result<Option<String>, ()> {
+    match keychain_entry().ok_or(())?.get_password() {
+        Ok(s) => Ok(Some(s)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(e) => {
+            println!("[sync] couldn't read the sign-in from the credential store: {e}");
+            Err(())
+        }
+    }
+}
+
+/// Saves (Some) or removes (None) the refresh token. False if the credential store refused.
+fn keychain_set(value: Option<&str>) -> bool {
+    let Some(entry) = keychain_entry() else {
+        return false;
+    };
+    let result = match value {
+        Some(v) => entry.set_password(v),
+        None => match entry.delete_credential() {
+            Err(keyring::Error::NoEntry) => Ok(()),
+            r => r,
+        },
+    };
+    if let Err(e) = &result {
+        println!("[sync] couldn't save the sign-in to the credential store: {e}");
+    }
+    result.is_ok()
+}
+
+/// Puts the refresh token in the credential store, or in sync.json if the store refuses.
+fn keep_refresh(
+    secrets: &mut Secrets,
+    state: &mut serde_json::Map<String, serde_json::Value>,
+    value: serde_json::Value,
+) {
+    match value.as_str() {
+        Some(token) if keychain_set(Some(token)) => {
+            secrets.refresh = Some(token.to_string());
+            state.remove("refresh");
+        }
+        Some(_) => {
+            secrets.refresh = None;
+            state.insert("refresh".into(), value);
+        }
+        None => {
+            keychain_set(None);
+            secrets.refresh = None;
+            state.remove("refresh");
+        }
+    }
+}
+
 /// Reads this device's sync state. With `patch`, merges it in first (a null value removes that
-/// key), so the sync loop and the Setup page can each update their own keys.
+/// key), so the sync loop and the Setup page can each update their own keys. The sign-in tokens
+/// come back in the answer as before but aren't written to sync.json (see Secrets).
 #[tauri::command]
-pub fn sync_state(
+pub async fn sync_state(
     app: AppHandle,
     patch: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
     let _lock = SYNC_FILE.lock().unwrap();
     let path = sync_path(&app);
     let mut state = read_state(&path);
+    let mut secrets = SECRETS.lock().unwrap();
+    if !secrets.loaded {
+        secrets.loaded = true;
+        secrets.refresh = keychain_get().ok().flatten();
+    }
+    let mut dirty = false;
+    // a sign-in saved by an older Ascent: move it out of the file
+    if let Some(v) = state.remove("access") {
+        secrets.access = v.as_str().map(String::from);
+        dirty = true;
+    }
+    if let Some(v) = state.get("refresh").cloned() {
+        if v.is_null() || keychain_set(v.as_str()) {
+            secrets.refresh = v.as_str().map(String::from);
+            state.remove("refresh");
+            dirty = true;
+        }
+    }
     if let Some(serde_json::Value::Object(p)) = patch {
         for (k, v) in p {
-            if v.is_null() {
-                state.remove(&k);
-            } else {
-                state.insert(k, v);
+            match k.as_str() {
+                "access" => secrets.access = v.as_str().map(String::from),
+                "refresh" => keep_refresh(&mut secrets, &mut state, v),
+                _ if v.is_null() => {
+                    state.remove(&k);
+                }
+                _ => {
+                    state.insert(k, v);
+                }
             }
         }
+        dirty = true;
+    }
+    if dirty {
         if let Some(dir) = path.parent() {
             fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         }
@@ -49,6 +147,12 @@ pub fn sync_state(
         let tmp = path.with_extension("json.tmp");
         fs::write(&tmp, json).map_err(|e| e.to_string())?;
         fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    }
+    if let Some(r) = &secrets.refresh {
+        state.insert("refresh".into(), r.clone().into());
+    }
+    if let Some(a) = &secrets.access {
+        state.insert("access".into(), a.clone().into());
     }
     Ok(serde_json::Value::Object(state))
 }
