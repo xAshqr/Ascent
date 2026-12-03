@@ -235,76 +235,93 @@
   <!-- SETUP -->
   <section class="view" id="v-setup">
     <div class="stack">
-      <form class="panel" id="setupForm" style="display:grid;gap:22px">
-        <div>
-          <h2>Weekly target</h2>
-          <div class="grid2">
-            <label class="f">Ranked sessions per week<input id="sR" type="number" min="0" max="20"></label>
-            <label class="f">Days with review per week<input id="sD" type="number" min="0" max="7"></label>
-            <label class="f">Weekend plan, shown when the week is done<input id="sPlan" placeholder="Train to Zermatt"></label>
-            <label class="f">Study minutes per day (home page plan)<input id="sPm" type="number" min="15" max="600" step="5"></label>
-            <label class="f">Subjects per day<input id="sPs" type="number" min="1" max="4"></label>
+      <nav class="seg" id="setTabs" role="tablist" aria-label="Settings sections">
+        <button type="button" role="tab" data-pane="plan" aria-selected="true">Plan</button>
+        <button type="button" role="tab" data-pane="subjects" aria-selected="false">Subjects</button>
+        <button type="button" role="tab" data-pane="classes" aria-selected="false">Classes</button>
+        <button type="button" role="tab" data-pane="data" aria-selected="false">Sync and backup</button>
+      </nav>
+      <form id="setupForm" class="stack">
+        <div class="stack" data-pane="plan">
+          <div class="panel">
+            <h2>Each day</h2>
+            <div class="grid2">
+              <label class="f">Study minutes<input id="sPm" type="number" min="15" max="600" step="5"></label>
+              <label class="f">Subjects in the plan<input id="sPs" type="number" min="1" max="4"></label>
+              <label class="f">New flashcards<input id="sNew" type="number" min="0" max="500"></label>
+            </div>
           </div>
-        </div>
-        <div>
-          <h2>Flashcards</h2>
-          <div class="grid2">
-            <label class="f">Remember this share of cards when they come back<select id="sRet"></select></label>
-            <label class="f">New cards per day<input id="sNew" type="number" min="0" max="500"></label>
+          <div class="panel">
+            <h2>Each week</h2>
+            <div class="grid2">
+              <label class="f">Ranked sessions<input id="sR" type="number" min="0" max="20"></label>
+              <label class="f">Days with review<input id="sD" type="number" min="0" max="7"></label>
+              <label class="f">Weekend reward<input id="sPlan" placeholder="Train to Zermatt"></label>
+            </div>
           </div>
-          <p class="small muted" style="margin:6px 0 0">90% is Anki's default. Higher means more reviews: 95% is roughly twice the work of 90%.</p>
+          <details class="panel more">
+            <summary>More options</summary>
+            <div class="stack" style="gap:18px;margin-top:14px">
+              <div>
+                <h3>Flashcard memory</h3>
+                <label class="f">Remember this share of cards when they come back<select id="sRet"></select></label>
+                <p class="small muted" style="margin:6px 0 0">90% is Anki's default. 95% is roughly twice the reviews.</p>
+              </div>
+              <div>
+                <h3>Core predicted grades</h3>
+                <div class="grid2">
+                  <label class="f">TOK<select id="sTok"></select></label>
+                  <label class="f">Extended Essay<select id="sEe"></select></label>
+                </div>
+              </div>
+              <div>
+                <h3>Peak names</h3>
+                <div class="grid2" id="sTiers"></div>
+              </div>
+            </div>
+          </details>
         </div>
-        <div>
-          <h2>Core</h2>
-          <div class="grid2">
-            <label class="f">TOK predicted grade<select id="sTok"></select></label>
-            <label class="f">EE predicted grade<select id="sEe"></select></label>
-          </div>
+        <div class="stack" data-pane="subjects" hidden>
+          <div class="row"><span class="small muted" style="flex:1">Click a subject to edit it. Resources are sorted into its topics.</span><button class="btn ghost sm" id="sylBtn" type="button">Reset all topics to the IB syllabus</button><span class="msg" id="sylMsg"></span></div>
+          <div class="panel" id="sSubs" style="padding:4px 20px"></div>
         </div>
-        <div>
-          <h2>Peak names</h2>
-          <div class="grid2" id="sTiers"></div>
-        </div>
-        <div>
-          <h2>Subjects</h2>
-          <p class="small muted" style="margin:0">Boundaries are the lowest percentage for each grade, from 2 up to 7. Topics: one per line. Resources are sorted into these topics.</p>
-          <div class="row" style="margin-top:8px"><button class="btn ghost sm" id="sylBtn" type="button">Use the IB syllabus topics for every subject</button><span class="msg" id="sylMsg"></span></div>
-          <div id="sSubs"></div>
-        </div>
-        <div class="row"><button class="btn red" type="submit">Save setup</button><span class="msg" id="sMsg"></span></div>
+        <div class="savebar" id="saveBar" hidden><span>Unsaved changes</span><span class="msg" id="sMsg"></span><button class="btn red" type="submit">Save</button></div>
       </form>
-      <div class="panel">
-        <h2>Your classes</h2>
-        <p class="small muted" style="margin-top:0">Which subject each Classroom and ManageBac class belongs to. Ascent guesses from the class name and learns when you correct a resource. Fix any that are wrong.</p>
-        <div id="classList"></div>
-      </div>
-      <div class="panel">
-        <h2>Bring over your v0 data</h2>
-        <p class="small muted" style="margin-top:0">In the old web lobby, open Setup and click "Copy all data". Paste it here. This replaces what's in this lobby, except your resources.</p>
-        <textarea id="impText" placeholder='{"exported": …}'></textarea>
-        <div class="row" style="margin-top:8px"><button class="btn" id="impBtn" type="button">Import</button><span class="msg" id="impMsg"></span></div>
-      </div>
-      <div class="panel" id="syncPanel">
-        <h2>Sync across devices</h2>
-        <p class="small muted" style="margin-top:0">Keeps your study data the same on this Mac, your PC and your iPhone, through your own free Supabase project. Set it up once (steps in <code>supabase/README.md</code>), then sign in here on each device.</p>
-        <div class="grid2">
-          <label class="f">Project URL<input id="syUrl" placeholder="https://abcd1234.supabase.co" autocomplete="off" spellcheck="false"></label>
-          <label class="f">Publishable (anon) key<input id="syKey" placeholder="sb_publishable_… or eyJ…" autocomplete="off" spellcheck="false"></label>
-          <label class="f">Email<input id="syEmail" type="email" autocomplete="username"></label>
-          <label class="f">Password<input id="syPass" type="password" autocomplete="current-password"></label>
-        </div>
-        <div class="row" style="margin-top:8px">
-          <button class="btn red" id="syIn" type="button">Sign in</button>
-          <button class="btn ghost" id="syUp" type="button">Create account</button>
-          <button class="btn ghost" id="syNow" type="button" hidden>Sync now</button>
-          <button class="btn ghost" id="syOut" type="button" hidden>Sign out</button>
-          <span class="msg" id="syMsg"></span>
+      <div class="stack" data-pane="classes" hidden>
+        <div class="panel">
+          <p class="small muted" style="margin-top:0">Which subject each Classroom and ManageBac class belongs to. Ascent guesses from the class name; fix any that are wrong.</p>
+          <div id="classList"></div>
         </div>
       </div>
-      <div class="panel">
-        <h2>Backup</h2>
-        <p class="small muted" style="margin-top:0">Everything saves on this Mac automatically, and the previous version is kept too. Copy it all as text for an extra backup.</p>
-        <div class="row"><button class="btn ghost" id="exportBtn" type="button">Copy all data</button><span class="msg" id="xMsg"></span></div>
+      <div class="stack" data-pane="data" hidden>
+        <div class="panel" id="syncPanel">
+          <h2>Sync across devices</h2>
+          <p class="small muted" style="margin-top:0">Keeps your study data the same on this Mac, your PC and your iPhone through your Supabase project (steps in <code>supabase/README.md</code>). Sign in here on each device.</p>
+          <div class="grid2">
+            <label class="f">Project URL<input id="syUrl" placeholder="https://abcd1234.supabase.co" autocomplete="off" spellcheck="false"></label>
+            <label class="f">Publishable (anon) key<input id="syKey" placeholder="sb_publishable_… or eyJ…" autocomplete="off" spellcheck="false"></label>
+            <label class="f">Email<input id="syEmail" type="email" autocomplete="username"></label>
+            <label class="f">Password<input id="syPass" type="password" autocomplete="current-password"></label>
+          </div>
+          <div class="row" style="margin-top:8px">
+            <button class="btn red" id="syIn" type="button">Sign in</button>
+            <button class="btn ghost" id="syUp" type="button">Create account</button>
+            <button class="btn ghost" id="syNow" type="button" hidden>Sync now</button>
+            <button class="btn ghost" id="syOut" type="button" hidden>Sign out</button>
+            <span class="msg" id="syMsg"></span>
+          </div>
+        </div>
+        <div class="panel">
+          <h2>Backup</h2>
+          <p class="small muted" style="margin-top:0">Everything saves on this Mac automatically, and the previous version is kept too.</p>
+          <div class="row"><button class="btn ghost" id="exportBtn" type="button">Copy all data</button><span class="msg" id="xMsg"></span></div>
+          <details class="more" style="margin-top:14px">
+            <summary>Import from the old v0 lobby</summary>
+            <p class="small muted">In v0, open Setup and click "Copy all data", then paste it here. This replaces everything except your resources.</p>
+            <textarea id="impText" placeholder='{"exported": …}'></textarea>
+            <div class="row" style="margin-top:8px"><button class="btn" id="impBtn" type="button">Import</button><span class="msg" id="impMsg"></span></div>
+          </details>
+        </div>
       </div>
     </div>
   </section>

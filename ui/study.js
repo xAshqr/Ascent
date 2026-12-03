@@ -522,7 +522,7 @@
   function renderLogTopics() {
     const sub = subjects().find(s => s.id === $("lSub").value);
     const checked = new Set([...$("lTopics").querySelectorAll("input:checked")].map(i => i.value));
-    $("lTopics").innerHTML = (sub?.topics || []).map(t => `<label><input type="checkbox" value="${esc(t)}" ${checked.has(t) ? "checked" : ""}>${esc(t)}</label>`).join("") || '<span class="small muted">No topics for this subject yet. Add them in Setup.</span>';
+    $("lTopics").innerHTML = (sub?.topics || []).map(t => `<label><input type="checkbox" value="${esc(t)}" ${checked.has(t) ? "checked" : ""}>${esc(t)}</label>`).join("") || '<span class="small muted">No topics for this subject yet. Add them in Settings → Subjects.</span>';
     if (sub?.requireTeacher) $("lMark").value = "teacher";
   }
   function renderLogResources() {
@@ -624,7 +624,12 @@
 
   // ---------- setup ----------
   let setupDirty = false;
-  $("setupForm").addEventListener("input", () => setupDirty = true);
+  const setDirty = d => { setupDirty = d; $("saveBar").hidden = !d; };
+  $("setupForm").addEventListener("input", () => { setDirty(true); $("sMsg").textContent = ""; });
+  $("setTabs").querySelectorAll("[data-pane]").forEach(b => b.onclick = () => {
+    $("setTabs").querySelectorAll("[data-pane]").forEach(x => x.setAttribute("aria-selected", x === b));
+    document.querySelectorAll("#v-setup .stack[data-pane]").forEach(p => p.hidden = p.dataset.pane !== b.dataset.pane);
+  });
   function renderSetup() {
     const p = S.profile;
     $("sRet").innerHTML = [0.8, 0.85, 0.9, 0.93, 0.95, 0.97].map(r => `<option value="${r}">${Math.round(r * 100)}%</option>`).join("");
@@ -634,13 +639,18 @@
     for (const [id, v] of [["sTok", p.core?.tok], ["sEe", p.core?.ee]]) { $(id).innerHTML = GRADES.map(g => `<option value="${g}">${g || "Not set"}</option>`).join(""); $(id).value = v || ""; }
     const tiers = p.tiers || DEFAULT_TIERS;
     $("sTiers").innerHTML = [7, 6, 5, 4, 3, 2].map(g => `<label class="f">Grade ${g}<input id="tier${g}" value="${esc(tiers[g] || "")}"></label>`).join("");
-    $("sSubs").innerHTML = p.subjects.map((s, i) => s.core ? `<div class="subj">
-      <label class="f">${esc(s.name)} topics (core, not graded 1–7)<textarea id="sx${i}">${esc(s.topics.join("\n"))}</textarea></label></div>` : `<div class="subj">
+    const open = new Set([...$("sSubs").querySelectorAll("details[open]")].map(d => d.dataset.i));
+    const box = (s, i, body) => `<details class="subj" data-i="${i}" ${open.has(String(i)) ? "open" : ""}><summary><b>${esc(s.name)}</b> <span class="muted">${esc(s.core ? "Core" : s.level)} · ${s.topics.length} topics</span></summary>${body}</details>`;
+    $("sSubs").innerHTML = p.subjects.map((s, i) => s.core ? box(s, i, `
+      <label class="f">Topics, one per line<textarea id="sx${i}">${esc(s.topics.join("\n"))}</textarea></label>`) : box(s, i, `
       <div class="grid2"><label class="f">Name<input id="sn${i}" value="${esc(s.name)}"></label>
-      <label class="f">Level<select id="sl${i}"><option${s.level === "HL" ? " selected" : ""}>HL</option><option${s.level === "SL" ? " selected" : ""}>SL</option></select></label>
-      <label class="f">Rank from<select id="st${i}"><option value="any"${!s.requireTeacher ? " selected" : ""}>My marking or a teacher's</option><option value="teacher"${s.requireTeacher ? " selected" : ""}>Teacher-marked only</option></select></label></div>
-      <div class="bounds">${[2, 3, 4, 5, 6, 7].map((g, j) => `<label>Grade ${g}<input id="sb${i}_${j}" type="number" min="0" max="100" value="${s.boundaries[j]}"></label>`).join("")}</div>
-      <label class="f">Topics<textarea id="sx${i}">${esc(s.topics.join("\n"))}</textarea></label></div>`).join("");
+      <label class="f">Level<select id="sl${i}"><option${s.level === "HL" ? " selected" : ""}>HL</option><option${s.level === "SL" ? " selected" : ""}>SL</option></select></label></div>
+      <label class="f">Topics, one per line<textarea id="sx${i}">${esc(s.topics.join("\n"))}</textarea></label>
+      <details class="more"><summary>Grading</summary>
+        <label class="f" style="margin-top:10px">Count a session toward your grade when it's marked by<select id="st${i}"><option value="any"${!s.requireTeacher ? " selected" : ""}>Me or a teacher</option><option value="teacher"${s.requireTeacher ? " selected" : ""}>A teacher only</option></select></label>
+        <p class="small muted" style="margin:10px 0 4px">Lowest percentage for each grade:</p>
+        <div class="bounds">${[2, 3, 4, 5, 6, 7].map((g, j) => `<label>Grade ${g}<input id="sb${i}_${j}" type="number" min="0" max="100" value="${s.boundaries[j]}"></label>`).join("")}</div>
+      </details>`)).join("");
   }
   $("setupForm").addEventListener("submit", e => {
     e.preventDefault();
@@ -655,7 +665,7 @@
       core: { tok: $("sTok").value, ee: $("sEe").value },
       plan: { minutes: Math.max(15, parseInt($("sPm").value) || 90), subjects: Math.min(4, Math.max(1, parseInt($("sPs").value) || 2)) },
       srs: { retention: Number($("sRet").value) || 0.9, newPerDay: Math.max(0, parseInt($("sNew").value) || 0) } };
-    setupDirty = false; save(); msg($("sMsg"), "Saved."); render();
+    setDirty(false); save(); render();
   });
   $("impBtn").addEventListener("click", () => {
     let d;
@@ -666,7 +676,7 @@
     S.cards = (d.cards || []).map(c => ({ ...c, id: c.id || uid() }));
     S.activity = d.activity || { reviews: {} };
     S.cards.forEach(c => migrateCard(c, Date.now()));
-    setupDirty = false; save(); render();
+    setDirty(false); save(); render();
     msg($("impMsg"), `Imported ${S.sessions.length} sessions and ${S.cards.length} cards.`);
     $("impText").value = "";
   });
@@ -701,7 +711,7 @@
   $("sylBtn").addEventListener("click", () => {
     let n = 0;
     for (const sub of S.profile.subjects) { const lib = syllabusFor(sub); if (lib) { sub.topics = lib.topics.map(t => t.name); n++; } }
-    setupDirty = false; save(); render(); msg($("sylMsg"), `Topics set for ${n} subjects.`);
+    setDirty(false); save(); render(); msg($("sylMsg"), `Topics set for ${n} subjects.`);
   });
   // first run: subjects with no topics get the IB syllabus ones
   function ensureCore() {
