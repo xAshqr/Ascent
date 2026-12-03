@@ -161,7 +161,12 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             &develop,
         ])
         .build()?;
+    // On Windows the menu bar isn't shown (it looks out of place there); its shortcuts still work
+    // through winkeys.rs
+    #[cfg(not(windows))]
     app.set_menu(menu)?;
+    #[cfg(windows)]
+    let _ = menu;
 
     app.on_menu_event(|app, event| run_action(app, event.id().as_ref()));
     Ok(())

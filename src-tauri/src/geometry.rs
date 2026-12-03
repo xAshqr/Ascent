@@ -18,6 +18,8 @@ pub const PANE_MIN: f64 = 240.0;
 pub const RAIL_W: f64 = 44.0;
 /// Space between split panes and before the side panel (the ui shows a divider there).
 pub const GAP: f64 = 6.0;
+/// Windows: the strip along the window's edges where the mouse resizes the window
+pub const RESIZE_EDGE: f64 = 5.0;
 
 #[derive(Debug, Clone, Copy, Serialize, Default, PartialEq)]
 pub struct Rect {

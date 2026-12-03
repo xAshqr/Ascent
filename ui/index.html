@@ -131,13 +131,22 @@ body.vertical #bar { top: 0; }
   opacity: 0; transform: translateX(6px); transition: opacity .18s, transform .18s; pointer-events: none; z-index: 5; }
 #toast.show { opacity: 1; transform: none; }
 #toast.err { border-color: var(--accent); color: var(--accent); }
+/* ---- Windows: no title bar, so the window buttons live in the tab strip (or the toolbar with vertical tabs) ---- */
+#winctl { display: none; position: fixed; top: 0; right: 0; height: var(--strip-h); z-index: 50; }
+body.win #winctl { display: flex; }
+body.win.vertical #winctl { height: var(--bar-h); }
+#winctl button { width: 46px; height: 100%; display: grid; place-items: center; font: 10px "Segoe Fluent Icons", "Segoe MDL2 Assets", sans-serif; color: var(--ink); }
+#winctl button:hover { background: color-mix(in srgb, var(--ink) 10%, transparent); }
+#winctl button.close:hover { background: #c42b1c; color: #fff; }
+body.win #strip { padding-right: 146px; }
+body.win.vertical #bar { padding-right: 146px; }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
 <body>
-<div id="strip">
+<div id="strip" data-tauri-drag-region>
   <div class="ws" role="group" aria-label="Workspace"><button data-ws="study">Study</button><button data-ws="life">Life</button></div>
-  <div class="tabs" role="tablist" aria-label="Tabs"></div>
+  <div class="tabs" role="tablist" aria-label="Tabs" data-tauri-drag-region></div>
   <button class="plus" data-new title="New tab (⌘T)" aria-label="New tab">+</button>
 </div>
 
@@ -147,7 +156,7 @@ body.vertical #bar { top: 0; }
   <button class="newtab" data-new>+ New tab</button>
 </aside>
 
-<div id="bar">
+<div id="bar" data-tauri-drag-region>
   <button class="icon" id="back" title="Back (⌘[)" aria-label="Back"><svg viewBox="0 0 16 16"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   <button class="icon" id="fwd" title="Forward (⌘])" aria-label="Forward"><svg viewBox="0 0 16 16"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
   <button class="icon" id="reload" title="Reload (⌘R)" aria-label="Reload"><svg viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3" fill="none" stroke="currentColor" stroke-width="1.6"/></svg></button>
@@ -172,6 +181,11 @@ body.vertical #bar { top: 0; }
 <div class="divider split" id="splitDiv"></div>
 <div class="divider" id="panelDiv"></div>
 <div id="toast" role="status"></div>
+<div id="winctl" aria-label="Window">
+  <button id="wMin" title="Minimise" aria-label="Minimise">&#xE921;</button>
+  <button id="wMax" title="Maximise" aria-label="Maximise">&#xE922;</button>
+  <button id="wClose" class="close" title="Close" aria-label="Close">&#xE8BB;</button>
+</div>
 
 <script src="sync-logic.js"></script>
 <script src="sync.js"></script>
@@ -555,6 +569,37 @@ listen("downloads", e => {
 $("dl").onclick = () => { $("dl").classList.remove("new"); invoke("show_downloads"); };
 
 listen("state", e => render(e.payload));
+
+// ---- Windows: window buttons, and resizing from the window's edges (there's no frame) ----
+if (/Windows/.test(navigator.userAgent)) (() => {
+  document.body.classList.add("win");
+  const win = window.__TAURI__.window.getCurrentWindow();
+  const syncMax = async () => {
+    const max = await win.isMaximized().catch(() => false);
+    $("wMax").innerHTML = max ? "&#xE923;" : "&#xE922;";
+    $("wMax").title = $("wMax").ariaLabel = max ? "Restore" : "Maximise";
+    document.body.classList.toggle("maxed", max);
+  };
+  $("wMin").onclick = () => win.minimize();
+  $("wMax").onclick = () => win.toggleMaximize();
+  $("wClose").onclick = () => win.close(); // the gate may keep Ascent open (gate.rs)
+  win.onResized(syncMax);
+  syncMax();
+  const EDGE = 5;
+  const dirAt = (x, y) => {
+    if (document.body.classList.contains("maxed")) return null;
+    const w = innerWidth, h = innerHeight;
+    const n = y < EDGE, s = y >= h - EDGE, wst = x < EDGE, e = x >= w - EDGE;
+    return n && wst ? "NorthWest" : n && e ? "NorthEast" : s && wst ? "SouthWest" : s && e ? "SouthEast"
+      : n ? "North" : s ? "South" : wst ? "West" : e ? "East" : null;
+  };
+  const CURSOR = { North: "ns-resize", South: "ns-resize", East: "ew-resize", West: "ew-resize", NorthWest: "nwse-resize", SouthEast: "nwse-resize", NorthEast: "nesw-resize", SouthWest: "nesw-resize" };
+  addEventListener("mousemove", e => { const d = dirAt(e.clientX, e.clientY); document.documentElement.style.cursor = d ? CURSOR[d] : ""; });
+  addEventListener("mousedown", e => {
+    const d = e.button === 0 && dirAt(e.clientX, e.clientY);
+    if (d) { e.preventDefault(); e.stopPropagation(); win.startResizeDragging(d); }
+  }, true);
+})();
 listen("icon", e => { state.icons = Object.assign({}, state.icons, { [e.payload.host]: e.payload.icon }); render(state); });
 listen("toast", e => toast(e.payload));
 

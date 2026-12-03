@@ -741,6 +741,8 @@ fn main() {
                 .title("Ascent")
                 .inner_size(1280.0, 820.0)
                 .min_inner_size(640.0, 400.0)
+                // Windows: no title bar or menu bar; the tab strip has its own window buttons
+                .decorations(!cfg!(windows))
                 .build()?;
             apply_theme(&handle);
 
