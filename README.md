@@ -75,7 +75,7 @@ Settings are in `gate.json` in the data folder.
 **Spaces:** rest the pointer on Study or Life (or click its ▾) for a drop-down of its spaces. "New Space" makes "Space 1", "Space 2"... Double-click the Study/Life button (or use "Rename" in the drop-down) to rename the space you're in. Each space keeps its own tabs; deleting one moves its tabs back to Main. Study blocking applies to every Study space.
 
 **Drag and drop:** drag a tab along the bar and it slides into place, Safari-style. Pull it well away from the bar and it comes loose: drop it on the left or right half of the page to split, or on the sidebar to pin it. Drag the line between split panes, or the side panel's edge, to resize. In the sidebar, click an icon to open it in the side panel, double-click to open it in a tab.
-| ⌥⌘1 / ⌥⌘2 | Study / Life workspace (returns to the space you last used) |
+| ⇧⌘1 / ⇧⌘2 | Study / Life workspace (returns to the space you last used) |
 
 Appearance (light/dark/auto) and accent colour are in the View menu. Distraction blocking for the Study workspace is in the Workspace menu.
 | ⌘⇧] / ⌘⇧[ | Next / previous tab |

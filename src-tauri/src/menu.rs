@@ -116,9 +116,9 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         )?)
         .build()?;
     let workspaces = SubmenuBuilder::new(app, "Workspace")
-        .item(&item("ws_study", "Study", "Alt+CmdOrCtrl+1")?)
+        .item(&item("ws_study", "Study", "Shift+CmdOrCtrl+1")?)
         .item(&item("open_study", "Study Lobby", "Shift+CmdOrCtrl+H")?)
-        .item(&item("ws_life", "Life", "Alt+CmdOrCtrl+2")?)
+        .item(&item("ws_life", "Life", "Shift+CmdOrCtrl+2")?)
         .separator()
         .item(&plain(
             "focus_toggle",
