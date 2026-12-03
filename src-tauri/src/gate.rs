@@ -285,7 +285,7 @@ pub(crate) fn decide(
         return open("The gate is off.");
     }
     if f.rules.rest_days.contains(&weekday) {
-        return open("Rest day. Enjoy it.");
+        return open("Free day: the gate is open. Today's plan is still there if you want it.");
     }
     if f.unlocked_day == today {
         return open("Unlocked for today with an emergency unlock.");
@@ -613,7 +613,7 @@ pub fn gate_rules(app: AppHandle, rules: Rules) -> Result<serde_json::Value, Str
     rules.rest_days.sort_unstable();
     rules.rest_days.dedup();
     if rules.rest_days.len() > 3 {
-        return Err("Three rest days a week at most.".into());
+        return Err("Three free days a week at most.".into());
     }
     let gate = app.state::<Gate>();
     let now_applies = {
