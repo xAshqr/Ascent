@@ -34,6 +34,7 @@ Games stay closed until today's plan is done. While any block of today's plan (o
 Steam, Wallpaper Engine and Spotifast aren't touched. Tick off each plan block as you finish it; studying a different subject than planned counts too, but planned flashcards have to be done. The first plan shown each day is the one that counts, so it can't be swapped for an easier one.
 
 - **Rules** are on the Gate page (`gate.html`; the lock link next to Today's plan). Blocking more or removing a free day applies at once. Blocking less, adding a free day (three at most; Thursday and the weekend to start with) or turning the gate off waits 24 hours.
+- **Locks from 15:00** each day (change it on the Gate page). Before then everything's open, so school mornings and a game that runs past midnight aren't touched. An earlier time applies at once; a later one waits 24 hours.
 - **Emergency unlock:** stay on the Gate page for 15 minutes without switching away, then type the sentence by hand (no pasting). It opens everything for the rest of the day and is counted.
 - **On Windows** the gate is on by default. Ascent starts when you log in, straight into the Study lobby, and while games are locked it can't be closed (the window minimises instead). If it's ended in Task Manager, a small watchdog opens it again. Opening Ascent a second time brings the running one to the front.
 - **On the Mac** the gate starts off; turn it on from the Gate page.

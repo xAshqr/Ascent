@@ -87,9 +87,13 @@ details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
           <b style="font-size:14px">Free days</b> <small>up to three a week: the gate stays open, and today's plan is up to you</small>
           <div class="days" id="days"></div>
         </div>
+        <div>
+          <b style="font-size:14px">Locks from</b> <small>each day; before this time (school, or a game that runs past midnight) everything's open</small>
+          <div><input type="time" id="startsAt" style="font:15px var(--body);padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></div>
+        </div>
         <div id="pending"></div>
         <div class="row"><button class="btn" id="save">Save</button><span class="err" id="rulesMsg"></span></div>
-        <small>Blocking more, or removing a free day, applies right away. Blocking less, adding a free day or turning the gate off waits 24 hours, so it can't be done in a weak moment.</small>
+        <small>Blocking more, removing a free day or an earlier lock time applies right away. Blocking less, adding a free day, a later lock time or turning the gate off waits 24 hours, so it can't be done in a weak moment.</small>
       </div>
     </details>
   </section>
@@ -105,6 +109,8 @@ const gEl = id => document.getElementById(id);
 const gEsc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const LOCK_SVG = '<rect x="10" y="21" width="28" height="21" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 21v-6a8 8 0 0 1 16 0v6" fill="none" stroke="currentColor" stroke-width="3"/>';
 const OPEN_SVG = '<rect x="10" y="21" width="28" height="21" rx="4" fill="none" stroke="currentColor" stroke-width="3"/><path d="M16 21v-6a8 8 0 0 1 15.5-2.8" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>';
+const hhmm = m => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+const minutes = v => { const [h, m] = (v || "15:00").split(":").map(Number); return h * 60 + m; };
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 let G = null, clockOffset = 0, ticker = null, rulesDrawn = false;
 
@@ -190,6 +196,7 @@ function drawRules() {
   gEl("enabled").checked = r.enabled;
   gEl("groups").innerHTML = G.groups.map(g => `<label class="opt"><input type="checkbox" data-group="${gEsc(g.id)}" ${r.groups.includes(g.id) ? "checked" : ""}> <span>${gEsc(g.name)}</span></label>`).join("");
   gEl("custom").value = r.custom.join(", ");
+  gEl("startsAt").value = hhmm(r.starts_at ?? 900);
   gEl("days").innerHTML = WEEKDAYS.map((d, i) => `<label><input type="checkbox" data-day="${i}" ${r.rest_days.includes(i) ? "checked" : ""}> ${d}</label>`).join("");
 }
 function drawPending() {
@@ -202,6 +209,7 @@ function drawPending() {
   if (dropped.length) what.push("stops blocking " + dropped.join(", "));
   const newRest = p.rules.rest_days.filter(d => !G.rules.rest_days.includes(d)).map(d => WEEKDAYS[d]);
   if (newRest.length) what.push("adds free day " + newRest.join(", "));
+  if (p.rules.starts_at > G.rules.starts_at) what.push("the gate locks from " + hhmm(p.rules.starts_at) + " instead of " + hhmm(G.rules.starts_at));
   if (!what.length) what.push("your other changes apply");
   gEl("pending").innerHTML = `<div class="pending">On ${gEsc(when)}: ${gEsc(what.join("; "))}. <button class="btn ghost" id="cancelPending" style="padding:3px 10px;margin-left:6px">Cancel</button></div>`;
   gEl("cancelPending").onclick = async () => { draw(await invoke("gate_cancel_pending")); rulesDrawn = false; drawRules(); };
@@ -212,6 +220,7 @@ gEl("save").onclick = async () => {
     groups: [...document.querySelectorAll("[data-group]")].filter(c => c.checked).map(c => c.dataset.group),
     custom: gEl("custom").value.split(",").map(s => s.trim()).filter(Boolean),
     rest_days: [...document.querySelectorAll("[data-day]")].filter(c => c.checked).map(c => +c.dataset.day),
+    starts_at: minutes(gEl("startsAt").value),
   };
   try {
     const g = await invoke("gate_rules", { rules });

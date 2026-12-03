@@ -9,7 +9,7 @@
 //! locked, and runs a small watchdog that reopens Ascent if it's killed in Task Manager.
 
 use super::*;
-use chrono::{Datelike, Local};
+use chrono::{Datelike, Local, Timelike};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 pub(crate) const UNLOCK_SENTENCE: &str =
@@ -114,6 +114,9 @@ pub(crate) struct Rules {
     pub custom: Vec<String>,
     /// 0 = Monday ... 6 = Sunday
     pub rest_days: Vec<u8>,
+    /// Minutes after midnight when the gate starts locking each day. Before then (school, or a
+    /// game that runs past midnight) everything stays open.
+    pub starts_at: u16,
 }
 
 impl Default for Rules {
@@ -125,6 +128,8 @@ impl Default for Rules {
             custom: Vec::new(),
             // Thursday (home early, back to school later) and the weekend
             rest_days: vec![3, 5, 6],
+            // after school
+            starts_at: 15 * 60,
         }
     }
 }
@@ -224,6 +229,35 @@ pub(crate) fn stricter_or_same(old: &Rules, new: &Rules) -> bool {
             .iter()
             .all(|c| new.custom.iter().any(|n| norm(n) == norm(c)))
         && new.rest_days.iter().all(|d| old.rest_days.contains(d))
+        && new.starts_at <= old.starts_at
+}
+
+/// "15:00"
+pub(crate) fn clock(minutes: u16) -> String {
+    format!("{:02}:{:02}", minutes / 60, minutes % 60)
+}
+
+/// decide(), but nothing locks before the day's start time.
+pub(crate) fn decide_at(
+    f: &GateFile,
+    today: &str,
+    weekday: u8,
+    minute: u16,
+    studied: &serde_json::Value,
+    has_profile: bool,
+) -> GateStatus {
+    let status = decide(f, today, weekday, studied, has_profile);
+    if status.locked && minute < f.rules.starts_at {
+        return GateStatus {
+            locked: false,
+            why: format!(
+                "The gate locks from {} today. Until then everything's open.",
+                clock(f.rules.starts_at)
+            ),
+            left: status.left,
+        };
+    }
+    status
 }
 
 /// Which blocked group (or "your list") a running process belongs to, if any.
@@ -353,6 +387,11 @@ fn today() -> (String, u8) {
     )
 }
 
+fn minute_now() -> u16 {
+    let d = Local::now();
+    (d.hour() * 60 + d.minute()) as u16
+}
+
 /// Today's ticks from study.json (re-read only when the file changed) and whether the Study
 /// lobby has been set up.
 fn study_today(app: &AppHandle, day: &str) -> (bool, serde_json::Value) {
@@ -399,10 +438,11 @@ pub(crate) fn refresh_status(app: &AppHandle) -> GateStatus {
         win::apply_autostart(&gate.file.lock().unwrap().rules);
     }
     let (has_profile, studied) = study_today(app, &day);
-    let status = decide(
+    let status = decide_at(
         &gate.file.lock().unwrap(),
         &day,
         weekday,
+        minute_now(),
         &studied,
         has_profile,
     );
@@ -610,6 +650,9 @@ pub fn gate_rules(app: AppHandle, rules: Rules) -> Result<serde_json::Value, Str
         .filter(|c| !c.is_empty() && norm(c) != "ascent" && norm(c) != "msedgewebview2")
         .collect();
     rules.rest_days.retain(|d| *d < 7);
+    if rules.starts_at >= 24 * 60 {
+        return Err("Pick a time between 00:00 and 23:59.".into());
+    }
     rules.rest_days.sort_unstable();
     rules.rest_days.dedup();
     if rules.rest_days.len() > 3 {
@@ -888,6 +931,7 @@ mod tests {
             groups: GROUPS.iter().map(|g| g.id.to_string()).collect(),
             custom: vec![],
             rest_days: vec![],
+            starts_at: 0,
         }
     }
 
@@ -982,6 +1026,25 @@ mod tests {
         assert!(!decide(&f, "2026-12-06", 6, &json!({}), true).locked);
         f.plan_day = "2026-12-07".into();
         assert!(decide(&f, "2026-12-07", 0, &json!({}), true).locked);
+    }
+
+    #[test]
+    fn nothing_locks_before_the_start_time() {
+        let mut f = file(&[("bio", "Biology")]);
+        f.rules.starts_at = 15 * 60;
+        // Friday 00:30, still playing from Thursday night: open
+        let s = decide_at(&f, "2026-12-04", 4, 30, &json!({}), true);
+        assert!(!s.locked);
+        assert!(s.why.contains("15:00"));
+        // 15:00 on: locked until the plan's done
+        assert!(decide_at(&f, "2026-12-04", 4, 15 * 60, &json!({}), true).locked);
+        assert!(!decide_at(&f, "2026-12-04", 4, 15 * 60, &json!({ "bio": 30 }), true).locked);
+        // later start = looser (waits a day), earlier = stricter (applies now)
+        let mut later = f.rules.clone();
+        later.starts_at = 18 * 60;
+        assert!(!stricter_or_same(&f.rules, &later));
+        assert!(stricter_or_same(&later, &f.rules));
+        assert_eq!(Rules::default().starts_at, 900);
     }
 
     #[test]
