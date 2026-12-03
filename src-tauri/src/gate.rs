@@ -469,7 +469,18 @@ pub(crate) fn blocks_site(app: &AppHandle, host: &str) -> bool {
     locked && site_blocked(&gate.file.lock().unwrap().rules, host)
 }
 
-/// Brings Ascent to the front on the gate page.
+/// A process started in the background rather than by you: a Chromium/Electron child process,
+/// or Edge/Chrome kept running by Windows with no window.
+pub(crate) fn in_background(cmd: &[String]) -> bool {
+    cmd.iter().any(|a| {
+        a.starts_with("--type=")
+            || a == "--no-startup-window"
+            || a == "--background"
+            || a.starts_with("--embedding")
+    })
+}
+
+/// Brings Ascent to the front on the gate page (when you try to quit while locked).
 pub(crate) fn show_gate(app: &AppHandle, message: Option<String>) {
     let app2 = app.clone();
     let _ = app.run_on_main_thread(move || {
@@ -508,15 +519,18 @@ pub(crate) fn gate_loop(app: AppHandle) {
                     .map(|s| s.to_string_lossy().to_string())
                     .collect();
                 if let Some(group) = matches(&rules, &name, &cmd) {
-                    if p.kill() && !closed.contains(&group) {
+                    // Background helpers (Edge kept running by Windows, child processes) are
+                    // closed quietly: only something you opened yourself is worth a message
+                    if p.kill() && !in_background(&cmd) && !closed.contains(&group) {
                         closed.push(group);
                     }
                 }
             }
-            if !closed.is_empty() && now_ms().saturating_sub(last_shown) > 10_000 {
+            // Say so at most once a minute, and never pull you away from what you're doing
+            if !closed.is_empty() && now_ms().saturating_sub(last_shown) > 60_000 {
                 last_shown = now_ms();
                 let what = closed[0].split(':').next().unwrap_or(closed[0]);
-                show_gate(&app, Some(format!("Closed {what}. {}", status.why)));
+                let _ = app.emit_to("ui", "toast", format!("Closed {what}. {}", status.why));
             }
         }
         #[cfg(windows)]
@@ -1026,6 +1040,19 @@ mod tests {
         assert!(!decide(&f, "2026-12-06", 6, &json!({}), true).locked);
         f.plan_day = "2026-12-07".into();
         assert!(decide(&f, "2026-12-07", 0, &json!({}), true).locked);
+    }
+
+    #[test]
+    fn background_helpers_are_closed_quietly() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert!(in_background(&s(&[
+            "msedge.exe",
+            "--no-startup-window",
+            "--win-session-start"
+        ])));
+        assert!(in_background(&s(&["Discord.exe", "--type=renderer"])));
+        assert!(!in_background(&s(&["msedge.exe"])));
+        assert!(!in_background(&s(&["Discord.exe", "--processStart"])));
     }
 
     #[test]
