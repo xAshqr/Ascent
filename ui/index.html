@@ -637,14 +637,23 @@ invoke("get_state").then(render);
     sharing = true;
     try {
       if (!(await AscentCloud.getState()).refresh) return;
-      const cal = await invoke("calendar_data");
-      const doc = (await invoke("study_load")).data;
+      let cal = await invoke("calendar_data");
+      let doc = (await invoke("study_load")).data;
       if (!doc || !cal) return;
+      // the subscriptions: the same on every computer
+      const base = (await AscentCloud.getState()).calFeedsBase;
+      const r = reconcileFeeds(cal.feeds, doc.calendarFeeds, base);
+      for (const id of r.removeLocal) await invoke("calendar_feed", { action: "remove", id });
+      for (const f of r.putLocal) await invoke("calendar_feed", { action: "put", id: f.id, name: f.name, url: f.url, color: f.color });
+      await AscentCloud.patchState({ calFeedsBase: r.merged });
+      let feedsChanged = false;
+      if (AscentSync.stable(r.merged) !== AscentSync.stable(doc.calendarFeeds || [])) { doc = Object.assign({}, doc, { calendarFeeds: r.merged }); feedsChanged = true; }
+      if (r.removeLocal.length || r.putLocal.length) cal = await invoke("calendar_data");
       const flips = doneToApply(doc, cal.done);
       for (const uid of flips) await invoke("toggle_done", { uid });
       const mac = flips.length ? (await invoke("calendar_data")).done : cal.done;
       if (flips.length) emit("calendar").catch(() => {});
-      const next = withCalendar(doc, calendarSnapshot(cal, Date.now()), mac);
+      const next = withCalendar(doc, calendarSnapshot(cal, Date.now()), mac) || (feedsChanged ? doc : null);
       if (next) {
         await invoke("study_save", { data: next });
         emit("study_synced").catch(() => {}); // open pages merge it in

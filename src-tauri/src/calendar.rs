@@ -220,6 +220,40 @@ pub fn calendar_feed(
                 });
             });
         }
+        // a subscription from another computer (sync): add or update it as it is, without checking
+        "put" => {
+            let id = id.filter(|i| !i.is_empty()).ok_or("missing id")?;
+            let url = url.unwrap_or_default().trim().to_string();
+            if !(url.starts_with("https://")
+                || url.starts_with("http://")
+                || url.starts_with("webcal://"))
+            {
+                return Err("not a calendar link".into());
+            }
+            update_prefs(&app, |p| {
+                let n = p.calendars.len();
+                let color = color
+                    .filter(|c| c.starts_with('#') && c.len() == 7)
+                    .unwrap_or_else(|| CAL_COLORS[n % CAL_COLORS.len()].to_string());
+                let name = name
+                    .map(|n| n.trim().chars().take(30).collect::<String>())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| short_title(&url.replace("webcal://", "https://")));
+                match p.calendars.iter_mut().find(|c| c.id == id) {
+                    Some(c) => {
+                        c.name = name;
+                        c.url = url;
+                        c.color = color;
+                    }
+                    None => p.calendars.push(CalFeed {
+                        id,
+                        name,
+                        url,
+                        color,
+                    }),
+                }
+            });
+        }
         "remove" => {
             let id = id.unwrap_or_default();
             update_prefs(&app, |p| p.calendars.retain(|c| c.id != id));

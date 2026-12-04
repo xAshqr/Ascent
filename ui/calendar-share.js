@@ -9,8 +9,15 @@
 //     done:    { <uid>: true | false }                  ticks, from any device
 //   }
 //
-// Ticks made on the phone are copied back into the Mac's own list (toggle_done). Pure functions,
-// tested in tests/calendar-share.test.js.
+// Ticks made on the phone are copied back into the Mac's own list (toggle_done).
+//
+// The subscriptions themselves (with their full links) are shared between computers too, as
+//   calendarFeeds: [ { id, name, url, color } ]
+// so a calendar added, renamed or removed on the Mac is the same on the PC (reconcileFeeds).
+// The links stay in your own Supabase project, readable only when signed in to your account.
+// When both computers share deadlines, the one that downloaded the feeds most recently wins.
+//
+// Pure functions, tested in tests/calendar-share.test.js.
 const CAL_SHARE = { back: 3 * 86400000, ahead: 35 * 86400000 };
 
 function calEventTime(e) {
@@ -47,6 +54,8 @@ function calendarSnapshot(cal, now) {
  */
 function withCalendar(doc, snap, macDone) {
   const old = (doc && doc.calendar) || {};
+  // another computer downloaded the feeds more recently: keep its deadlines, only add our ticks
+  if ((old.updated || 0) > (snap.updated || 0)) snap = { feeds: old.feeds || {}, events: old.events || [], updated: old.updated };
   const done = Object.assign({}, old.done || {});
   const uids = new Set(snap.events.map(e => e.uid));
   for (const u of macDone || []) if (uids.has(u) && !(u in done)) done[u] = true;
@@ -65,6 +74,33 @@ function doneToApply(doc, macDone) {
   return out;
 }
 
+/**
+ * Makes this computer's calendar subscriptions and the shared list the same. `base` is the list
+ * as this computer last agreed it, so a change on either side wins over an unchanged one, and a
+ * removal is told apart from an addition. The same link added on two computers is kept once.
+ * Answers { merged (the list for both), removeLocal: [ids], putLocal: [feeds to add or update here] }.
+ */
+function reconcileFeeds(local, shared, base) {
+  const norm = f => ({ id: String(f.id), name: String(f.name || ""), url: String(f.url || "").trim(), color: String(f.color || "") });
+  const map = a => new Map((Array.isArray(a) ? a : []).filter(f => f && f.id && f.url).map(f => [String(f.id), norm(f)]));
+  const L = map(local), S = map(shared), B = map(base);
+  const same = (a, b) => !a === !b && (!a || (a.name === b.name && a.url === b.url && a.color === b.color));
+  const merged = [];
+  for (const id of new Set([...L.keys(), ...S.keys(), ...B.keys()])) {
+    const l = L.get(id), pick = !same(l, B.get(id)) ? l : S.get(id);
+    if (pick) merged.push(pick);
+  }
+  merged.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const byLink = new Map();
+  for (const f of merged) {
+    const k = f.url.replace(/^webcal:/i, "https:").replace(/\/+$/, "").toLowerCase();
+    if (!byLink.has(k)) byLink.set(k, f);
+  }
+  const out = [...byLink.values()];
+  const keep = new Set(out.map(f => f.id));
+  return { merged: out, removeLocal: [...L.keys()].filter(id => !keep.has(id)), putLocal: out.filter(f => !same(L.get(f.id), f)) };
+}
+
 /** The shared calendar in the shape the home page logic expects (feeds list, events, done list). */
 function calendarFromDoc(doc) {
   const c = (doc && doc.calendar) || {};
@@ -72,4 +108,4 @@ function calendarFromDoc(doc) {
   return { feeds: Object.values(c.feeds || {}), events: c.events || [], updated: c.updated || 0, errors: {}, done: Object.keys(done).filter(u => done[u]) };
 }
 
-if (typeof module !== "undefined") module.exports = { calendarSnapshot, withCalendar, doneToApply, calendarFromDoc, calEventTime, CAL_SHARE };
+if (typeof module !== "undefined") module.exports = { calendarSnapshot, withCalendar, reconcileFeeds, doneToApply, calendarFromDoc, calEventTime, CAL_SHARE };
