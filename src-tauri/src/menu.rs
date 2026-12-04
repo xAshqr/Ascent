@@ -56,7 +56,7 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     let mut accent_menu = SubmenuBuilder::new(app, "Accent Colour");
     for (id, name, _) in ACCENTS {
-        accent_menu = accent_menu.item(&plain(*id, *name)?);
+        accent_menu = accent_menu.item(&plain(id, name)?);
     }
     let appearance = SubmenuBuilder::new(app, "Appearance")
         .item(&plain("theme_auto", "Match System")?)

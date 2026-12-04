@@ -28,9 +28,9 @@ jobs:
       - name: Compile and run Rust tests
         working-directory: src-tauri
         run: cargo test
-      - name: Clippy (warnings only)
+      - name: Clippy (warnings fail the build)
         working-directory: src-tauri
-        run: cargo clippy --all-targets || true
+        run: cargo clippy --all-targets -- -D warnings
 
   js:
     runs-on: ubuntu-24.04

@@ -238,7 +238,7 @@ pub(crate) fn build_tab_webview(
                         .filter(|n| !n.is_empty())
                         .or_else(|| {
                             url.path_segments()
-                                .and_then(|s| s.last())
+                                .and_then(|mut s| s.next_back())
                                 .map(|s| s.to_string())
                                 .filter(|s| !s.is_empty())
                         })
@@ -418,18 +418,7 @@ pub(crate) fn close(app: &AppHandle, id: u32) {
         }
         let ws = gone.workspace;
         let next = if b.active == Some(id) {
-            // neighbour in the same workspace
-            let same: Vec<u32> = b
-                .tabs
-                .iter()
-                .filter(|t| t.workspace == ws)
-                .map(|t| t.id)
-                .collect();
-            let before = b.tabs[..pos.min(b.tabs.len())]
-                .iter()
-                .filter(|t| t.workspace == ws)
-                .count();
-            same.get(before).or_else(|| same.last()).copied()
+            neighbour_after_close(&b.tabs, pos, &ws)
         } else {
             b.active
         };
@@ -455,13 +444,11 @@ pub(crate) fn cycle(app: &AppHandle, step: i32) {
         let st = app.state::<AppState>();
         let b = st.browser.lock().unwrap();
         let ids: Vec<u32> = b.visible().map(|t| t.id).collect();
-        if ids.is_empty() {
-            return;
-        }
-        let cur = ids.iter().position(|id| Some(*id) == b.active).unwrap_or(0) as i32;
-        ids[((cur + step).rem_euclid(ids.len() as i32)) as usize]
+        cycle_target(&ids, b.active, step)
     };
-    activate(app, target);
+    if let Some(t) = target {
+        activate(app, t);
+    }
 }
 
 pub(crate) fn space_exists(app: &AppHandle, ws: &str) -> bool {
@@ -833,20 +820,7 @@ pub(crate) fn move_tab(app: &AppHandle, id: u32, before: Option<u32>) {
     {
         let st = app.state::<AppState>();
         let mut b = st.browser.lock().unwrap();
-        let Some(from) = b.tabs.iter().position(|t| t.id == id) else {
-            return;
-        };
-        let tab = b.tabs.remove(from);
-        let to = match before.and_then(|bid| b.tabs.iter().position(|t| t.id == bid)) {
-            Some(i) => i,
-            None => b
-                .tabs
-                .iter()
-                .rposition(|t| t.workspace == tab.workspace)
-                .map(|i| i + 1)
-                .unwrap_or(b.tabs.len()),
-        };
-        b.tabs.insert(to, tab);
+        reorder(&mut b.tabs, id, before);
     }
     emit_state(app);
 }
@@ -935,5 +909,106 @@ pub(crate) fn open_app_page(app: &AppHandle, page: &str) {
         None => {
             let _ = open_tab(app, WebviewUrl::App(page.into()));
         }
+    }
+}
+
+// ---------- pure tab-strip rules (tested below) ----------
+
+/// After closing the tab that was at `pos` (already removed from `tabs`): the tab to show next,
+/// the neighbour in the same workspace (the one that slid into its place, else the one before).
+pub(crate) fn neighbour_after_close(tabs: &[Tab], pos: usize, ws: &str) -> Option<u32> {
+    let same: Vec<u32> = tabs
+        .iter()
+        .filter(|t| t.workspace == ws)
+        .map(|t| t.id)
+        .collect();
+    let before = tabs[..pos.min(tabs.len())]
+        .iter()
+        .filter(|t| t.workspace == ws)
+        .count();
+    same.get(before).or_else(|| same.last()).copied()
+}
+
+/// Ctrl+Tab / Ctrl+Shift+Tab: the next or previous of `ids`, wrapping around.
+pub(crate) fn cycle_target(ids: &[u32], active: Option<u32>, step: i32) -> Option<u32> {
+    if ids.is_empty() {
+        return None;
+    }
+    let cur = ids.iter().position(|id| Some(*id) == active).unwrap_or(0) as i32;
+    Some(ids[(cur + step).rem_euclid(ids.len() as i32) as usize])
+}
+
+/// Drag to reorder: puts tab `id` before tab `before`, or last in its workspace.
+pub(crate) fn reorder(tabs: &mut Vec<Tab>, id: u32, before: Option<u32>) {
+    let Some(from) = tabs.iter().position(|t| t.id == id) else {
+        return;
+    };
+    let tab = tabs.remove(from);
+    let to = match before.and_then(|bid| tabs.iter().position(|t| t.id == bid)) {
+        Some(i) => i,
+        None => tabs
+            .iter()
+            .rposition(|t| t.workspace == tab.workspace)
+            .map(|i| i + 1)
+            .unwrap_or(tabs.len()),
+    };
+    tabs.insert(to, tab);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn t(id: u32, ws: &str) -> Tab {
+        Tab {
+            id,
+            url: format!("https://example.com/{id}"),
+            title: String::new(),
+            loading: false,
+            workspace: ws.into(),
+            private: false,
+            asleep: false,
+            seen: 0,
+        }
+    }
+    fn ids(tabs: &[Tab]) -> Vec<u32> {
+        tabs.iter().map(|t| t.id).collect()
+    }
+
+    #[test]
+    fn closing_shows_the_neighbour_in_the_same_workspace() {
+        // study: 1 2 3, life: 4. Close 2 (at 1): 3 slides in.
+        let tabs = vec![t(1, "study"), t(3, "study"), t(4, "life")];
+        assert_eq!(neighbour_after_close(&tabs, 1, "study"), Some(3));
+        // close the last study tab (3 at 2): the one before it
+        let tabs = vec![t(1, "study"), t(2, "study"), t(4, "life")];
+        assert_eq!(neighbour_after_close(&tabs, 2, "study"), Some(2));
+        // tabs of another workspace in between don't count
+        let tabs = vec![t(1, "study"), t(4, "life"), t(5, "study")];
+        assert_eq!(neighbour_after_close(&tabs, 1, "study"), Some(5));
+        // nothing left in that workspace
+        let tabs = vec![t(4, "life")];
+        assert_eq!(neighbour_after_close(&tabs, 0, "study"), None);
+    }
+
+    #[test]
+    fn cycling_wraps_around() {
+        assert_eq!(cycle_target(&[1, 2, 3], Some(3), 1), Some(1));
+        assert_eq!(cycle_target(&[1, 2, 3], Some(1), -1), Some(3));
+        assert_eq!(cycle_target(&[1, 2, 3], Some(2), 1), Some(3));
+        assert_eq!(cycle_target(&[1, 2, 3], None, 1), Some(2));
+        assert_eq!(cycle_target(&[], Some(1), 1), None);
+    }
+
+    #[test]
+    fn reordering_by_drag() {
+        let mut tabs = vec![t(1, "study"), t(2, "study"), t(3, "life"), t(4, "study")];
+        reorder(&mut tabs, 4, Some(1));
+        assert_eq!(ids(&tabs), vec![4, 1, 2, 3]);
+        // dropped at the end: last in its own workspace, not after another workspace's tabs
+        reorder(&mut tabs, 4, None);
+        assert_eq!(ids(&tabs), vec![1, 2, 4, 3]);
+        reorder(&mut tabs, 99, Some(1)); // unknown tab: nothing happens
+        assert_eq!(ids(&tabs), vec![1, 2, 4, 3]);
     }
 }

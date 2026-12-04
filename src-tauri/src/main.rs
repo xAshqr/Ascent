@@ -813,10 +813,8 @@ fn main() {
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => {
                     refresh(&resize_handle);
                 }
-                WindowEvent::CloseRequested { api, .. } => {
-                    if !gate::may_quit(&resize_handle) {
-                        api.prevent_close();
-                    }
+                WindowEvent::CloseRequested { api, .. } if !gate::may_quit(&resize_handle) => {
+                    api.prevent_close();
                 }
                 _ => {}
             });

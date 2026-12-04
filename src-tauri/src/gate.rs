@@ -17,7 +17,7 @@ pub(crate) const UNLOCK_SENTENCE: &str =
 /// The emergency unlock: stay on the gate page this long without switching away.
 pub(crate) const UNLOCK_WAIT_MS: u64 = 15 * 60_000;
 /// Loosening the rules takes effect after this long.
-pub(crate) const LOOSEN_DELAY_MS: u64 = 24 * 3600_000;
+pub(crate) const LOOSEN_DELAY_MS: u64 = 24 * 3_600_000;
 
 pub(crate) struct Group {
     pub id: &'static str,
@@ -549,6 +549,7 @@ pub(crate) fn show_gate(app: &AppHandle, message: Option<String>) {
 pub(crate) fn gate_loop(app: AppHandle) {
     let mut sys = System::new();
     let mut last_shown = 0u64;
+    #[cfg_attr(not(windows), allow(unused_variables, unused_assignments))]
     let mut tick: u64 = 0;
     loop {
         let status = refresh_status(&app);
@@ -654,7 +655,7 @@ fn state_json(app: &AppHandle) -> serde_json::Value {
     let gate = app.state::<Gate>();
     let f = gate.file.lock().unwrap().clone();
     let started = *gate.unlock_started.lock().unwrap();
-    let week_ago = now_ms().saturating_sub(7 * 24 * 3600_000);
+    let week_ago = now_ms().saturating_sub(7 * 24 * 3_600_000);
     serde_json::json!({
         "status": status,
         "rules": f.rules,

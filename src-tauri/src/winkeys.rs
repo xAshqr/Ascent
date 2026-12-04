@@ -11,6 +11,7 @@ use super::*;
 
 /// (ctrl, shift, alt, virtual key) for an accelerator like "Shift+CmdOrCtrl+G", or None for keys
 /// this doesn't handle.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn parse_accel(accel: &str) -> Option<(bool, bool, bool, u32)> {
     let (mut ctrl, mut shift, mut alt) = (false, false, false);
     let mut key = None;
@@ -42,6 +43,7 @@ pub(crate) fn parse_accel(accel: &str) -> Option<(bool, bool, bool, u32)> {
 }
 
 /// Windows habits on top of the menu's shortcuts.
+#[cfg_attr(not(windows), allow(dead_code))]
 const EXTRA: &[(&str, &str)] = &[
     ("next_tab", "Ctrl+Tab"),
     ("prev_tab", "Ctrl+Shift+Tab"),
@@ -54,6 +56,7 @@ const EXTRA: &[(&str, &str)] = &[
 ];
 
 /// Which menu action a key press means, given the menu's (id, accelerator) list.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) fn action_for(
     menu: &[(String, String)],
     ctrl: bool,

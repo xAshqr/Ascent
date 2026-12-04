@@ -138,7 +138,10 @@ pub fn open_download(app: AppHandle, path: String, reveal: bool) -> Result<(), S
         std::process::Command::new("explorer").arg(&path).spawn()
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let result = std::process::Command::new("xdg-open").arg(&path).spawn();
+    let result = {
+        let _ = reveal;
+        std::process::Command::new("xdg-open").arg(&path).spawn()
+    };
     result.map(|_| ()).map_err(|e| e.to_string())
 }
 

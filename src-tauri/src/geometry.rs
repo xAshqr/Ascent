@@ -109,13 +109,13 @@ pub fn compute(width: f64, height: f64, l: Layout) -> Geometry {
     } else {
         vec![content]
     };
-    let panel = panel_open.then(|| Rect {
+    let panel = panel_open.then_some(Rect {
         x: width - rail_w - panel_w,
         y: top,
         w: panel_w,
         h,
     });
-    let rail = rail.then(|| Rect {
+    let rail = rail.then_some(Rect {
         x: width - RAIL_W,
         y: top,
         w: RAIL_W,

@@ -33,6 +33,7 @@ pub(crate) fn is_ad_host(set: &HashSet<String>, host: &str) -> bool {
     }
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 /// Should a request to this address be blocked? Pages that are themselves on an ad domain
 /// (someone opened it on purpose) aren't touched: only what pages load from them.
 pub(crate) fn blocks(url: &str) -> bool {
@@ -74,7 +75,7 @@ pub(crate) fn ads_loop(app: AppHandle) {
         println!("[ads] {} domains loaded (cached)", load(&text));
     }
     loop {
-        if age.map_or(true, |a| a > MAX_AGE) {
+        if age.is_none_or(|a| a > MAX_AGE) {
             let fresh = SOURCES.iter().find_map(|u| match fetch_text(u) {
                 Ok(t) if t.lines().count() > 100 => Some(t),
                 Ok(_) => None,

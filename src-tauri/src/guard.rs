@@ -84,8 +84,8 @@ pub(crate) fn protection_loop(app: AppHandle) {
     let mut cached = Vec::new();
     let mut oldest: Option<SystemTime> = None;
     for (kind, _) in protection::SOURCES {
-        if let Ok(text) = fs::read_to_string(cache(*kind)) {
-            if let Ok(m) = fs::metadata(cache(*kind)).and_then(|m| m.modified()) {
+        if let Ok(text) = fs::read_to_string(cache(kind)) {
+            if let Ok(m) = fs::metadata(cache(kind)).and_then(|m| m.modified()) {
                 oldest = Some(oldest.map_or(m, |o| o.min(m)));
             }
             cached.push((*kind, text));
@@ -100,7 +100,7 @@ pub(crate) fn protection_loop(app: AppHandle) {
     }
 
     loop {
-        let stale = oldest.map_or(true, |t| t.elapsed().map_or(true, |e| e > LIST_MAX_AGE))
+        let stale = oldest.is_none_or(|t| t.elapsed().map_or(true, |e| e > LIST_MAX_AGE))
             || cached.len() < protection::SOURCES.len();
         if stale {
             let mut fresh = Vec::new();
@@ -115,7 +115,7 @@ pub(crate) fn protection_loop(app: AppHandle) {
                 });
                 match text {
                     Some(t) => {
-                        let _ = fs::write(cache(*kind), &t);
+                        let _ = fs::write(cache(kind), &t);
                         fresh.push((*kind, t));
                     }
                     None => {
