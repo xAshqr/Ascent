@@ -210,7 +210,7 @@ async function loadPlan() {
   try {
     const d = (await invoke("study_load")).data;
     if (!d || !d.profile) { document.getElementById("planSection").hidden = true; return; }
-    STUDY = { profile: d.profile, sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [], practice: d.practice || {}, raw: d };
+    STUDY = { profile: d.profile, sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [], practice: d.practice || {}, projects: d.projects || [], raw: d };
     if (!CAL) { try { CAL = await invoke("calendar_data"); } catch {} }
     drawPlan();
   } catch { document.getElementById("planSection").hidden = true; }

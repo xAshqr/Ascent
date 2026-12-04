@@ -19,14 +19,14 @@
   let saveTimer = null, BASE = null;
   const clone = d => JSON.parse(JSON.stringify(d));
   // keys this page doesn't use itself (like the deadlines shared for the iPhone) are kept as they are
-  const KNOWN = ["version", "profile", "sessions", "cards", "activity", "resources", "revlog", "classMap", "classesConfirmed", "classes", "pending", "dismissed", "lastSync", "practice"];
+  const KNOWN = ["version", "profile", "sessions", "cards", "activity", "resources", "revlog", "classMap", "classesConfirmed", "classes", "pending", "dismissed", "lastSync", "practice", "projects"];
   const extraOf = d => Object.fromEntries(Object.entries(d || {}).filter(([k]) => !KNOWN.includes(k)));
   const docOf = () => ({ ...S.extra, version: 3, profile: S.profile, sessions: S.sessions, cards: S.cards, activity: S.activity, resources: S.resources,
-    revlog: S.revlog, classMap: S.classMap, classesConfirmed: S.classesConfirmed, classes: S.classes, pending: S.pending, dismissed: S.dismissed, lastSync: S.lastSync, practice: S.practice });
+    revlog: S.revlog, classMap: S.classMap, classesConfirmed: S.classesConfirmed, classes: S.classes, pending: S.pending, dismissed: S.dismissed, lastSync: S.lastSync, practice: S.practice, projects: S.projects });
   function fromDoc(d) {
     return { profile: d.profile || starterProfile(), sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [],
       classMap: d.classMap || {}, classesConfirmed: d.classesConfirmed || [], classes: d.classes || [], pending: d.pending || [], dismissed: d.dismissed || [], lastSync: d.lastSync || 0,
-      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [], confidence: {} }, d.practice || {}), extra: extraOf(d) };
+      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [], confidence: {} }, d.practice || {}), projects: d.projects || [], extra: extraOf(d) };
   }
   function adopt(d) {
     Object.assign(S, fromDoc(d));
@@ -167,16 +167,19 @@
     if (wk.complete) $("unlock").textContent = "Week done. Weekend unlocked" + (S.profile.weekendPlan ? ": " + S.profile.weekendPlan : ".");
 
     renderPlan(now);
+    renderWeek(now);
+    renderProjects(now);
     // the plan covers what to study; this list is just deadlines in the next two days
-    const tasks = lobbyTasks(S, CAL, now).filter(t => t.kind === "deadline");
+    const tasks = lobbyTasks(S, CAL, now).filter(t => t.kind === "deadline" || t.kind === "milestone");
     $("dueHead").hidden = !tasks.length;
     $("tasks").innerHTML = tasks.length ? tasks.map((t, i) => {
       const href = t.href ? esc(t.href) : t.go ? "#" + t.go : "#lobby";
-      const go = t.kind === "deadline" ? (t.href ? "Open" : "") : t.kind === "review" || t.kind === "drill" ? "Start" : "Log it";
+      const go = t.kind === "deadline" ? (t.href ? "Open" : "") : t.kind === "milestone" ? "Open" : t.kind === "review" || t.kind === "drill" ? "Start" : "Log it";
       return `<a class="task ${t.kind}" href="${href}" ${t.href ? 'target="_blank"' : ""} data-i="${i}"><span><b>${esc(t.title)}</b><span class="d">${esc(t.detail)}</span></span><span class="go">${go}</span></a>`;
     }).join("") : "";
     $("tasks").querySelectorAll("a.task").forEach(a => a.addEventListener("click", () => {
       const t = tasks[+a.dataset.i];
+      if (t.kind === "milestone") { setTimeout(() => $("projBox").scrollIntoView({ behavior: "smooth", block: "center" }), 0); return; }
       if (t.drill) { Practice.open("questions", t.drill.subject, t.drill.topic); return; }
       if (t.subject) { $("lSub").value = t.subject; renderLogTopics(); renderLogResources(); if (t.res) { $("lRes").value = t.res; pickLogResource(); } }
     }));
@@ -194,6 +197,58 @@
         const link = eventLink(e, feeds[e.feed]);
         return link ? `<a class="${late ? "late" : ""}" href="${esc(link)}" target="_blank">${inner}</a>` : `<div class="${late ? "late" : ""}">${inner}</div>`;
       }).join("") : `<div class="calm" style="display:block">Nothing due in the next 7 days.</div>`;
+  }
+
+  // ---------- the weekly check-in: minutes of real work per day against the daily goal ----------
+  function renderWeek(now) {
+    const w = weekSummary(S, now), top = Math.max(w.goal * 1.5, ...w.days.map(d => d.total), 1);
+    const names = ["M", "T", "W", "T", "F", "S", "S"];
+    const diff = w.total - w.lastTotal;
+    const untouched = w.bySubject.filter(x => !x.minutes).map(x => x.name);
+    $("weekBox").innerHTML = `<div class="wkbars" role="img" aria-label="Minutes studied each day this week">${w.days.map((d, i) =>
+        `<div class="wkday ${d.today ? "today" : ""} ${d.future ? "future" : ""}" title="${d.total} min"><i style="height:${Math.round(92 * Math.min(d.total, top) / top)}px" class="${d.total >= w.goal ? "hit" : ""}"></i><span>${names[i]}</span></div>`).join("")}
+        <div class="wkgoal" style="bottom:${18 + Math.round(92 * w.goal / top)}px" title="${w.goal} min a day"></div></div>
+      <p class="small"><b>${fmtMinutes(w.total)}</b> so far, ${w.atGoal} of ${w.daysSoFar} day${w.daysSoFar === 1 ? "" : "s"} at ${w.goal} min.
+      Last week: ${fmtMinutes(w.lastTotal)}${w.lastTotal ? (diff >= 0 ? ` (${fmtMinutes(diff)} ahead)` : ` (${fmtMinutes(-diff)} behind)`) : ""}.</p>
+      <p class="small muted">${w.bySubject.filter(x => x.minutes).map(x => `${esc(x.name)} ${fmtMinutes(x.minutes)}`).join(" · ") || "Nothing logged yet this week."}${untouched.length && w.daysSoFar >= 3 ? `<br>Not touched yet: ${esc(untouched.join(", "))}` : ""}</p>`;
+  }
+
+  // ---------- long projects: IA, EE and TOK, with their own milestones ----------
+  function renderProjects(now) {
+    const ps = (S.projects || []).filter(p => !p.archived), day = ms => new Date(ms).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+    const iso = ms => localDateKey(ms);
+    $("projBox").innerHTML = ps.map(p => {
+      const next = p.steps.find(s => !s.done), n = p.steps.filter(s => s.done).length;
+      const late = next && dayStartLocal(next.due) < dayStartLocal(now);
+      return `<details class="proj" data-p="${esc(p.id)}"><summary><b>${esc(p.title)}</b> <span class="small muted">${n} of ${p.steps.length}</span><br>
+        <span class="small ${late ? "late" : "muted"}">${next ? `Next: ${esc(next.name)}, ${late ? "was due" : "due"} ${day(next.due)}` : "All done"}</span></summary>
+        <div class="steps">${p.steps.map((s, i) => `<label class="step"><input type="checkbox" data-step="${i}" ${s.done ? "checked" : ""}><span>${esc(s.name)}</span><input type="date" data-due="${i}" value="${iso(s.due)}"></label>`).join("")}
+        <div class="row" style="margin-top:6px"><button class="btn ghost sm" type="button" data-archive>Remove project</button></div></div></details>`;
+    }).join("") + `<details class="proj add"><summary class="small">+ Add an IA, EE or TOK project</summary><div class="steps">
+        <label class="f">Kind<select id="pjKind">${Object.entries(PROJECT_KINDS).map(([k, v]) => `<option value="${k}">${esc(v.name)}</option>`).join("")}</select></label>
+        <label class="f">Subject<select id="pjSub"><option value="">None (TOK)</option>${graded().map(x => `<option value="${esc(x.id)}">${esc(x.name)}</option>`).join("")}</select></label>
+        <label class="f">Name<input id="pjTitle" placeholder="Physics IA"></label>
+        <label class="f">Final deadline<input type="date" id="pjDue"></label>
+        <div class="row"><button class="btn sm" type="button" id="pjAdd">Add with milestones</button><span class="msg" id="pjMsg"></span></div>
+        <p class="small muted">The steps are spread evenly up to the deadline. Change any date to match what your teacher set.</p></div></details>`;
+    const find = el => S.projects.find(p => p.id === el.closest("[data-p]").dataset.p);
+    $("projBox").querySelectorAll("[data-step]").forEach(cb => cb.onchange = () => { const p = find(cb); p.steps[+cb.dataset.step].done = cb.checked ? Date.now() : 0; save(); renderLobby(); });
+    $("projBox").querySelectorAll("[data-due]").forEach(inp => inp.onchange = () => {
+      if (!inp.value) return; const [y, m, d] = inp.value.split("-").map(Number);
+      find(inp).steps[+inp.dataset.due].due = new Date(y, m - 1, d).getTime(); save(); renderLobby();
+    });
+    $("projBox").querySelectorAll("[data-archive]").forEach(b => b.onclick = () => { const p = find(b); if (confirm(`Remove ${p.title}?`)) { p.archived = Date.now(); save(); renderLobby(); } });
+    $("pjKind").onchange = () => { if (!$("pjTitle").value) $("pjTitle").placeholder = PROJECT_KINDS[$("pjKind").value].name; };
+    $("pjAdd").onclick = () => {
+      const v = $("pjDue").value; if (!v) { msg($("pjMsg"), "Pick the final deadline.", true); return; }
+      const [y, m, d] = v.split("-").map(Number), due = new Date(y, m - 1, d).getTime();
+      if (due <= Date.now()) { msg($("pjMsg"), "The deadline has to be in the future.", true); return; }
+      const kind = $("pjKind").value, sub = $("pjSub").value;
+      const title = $("pjTitle").value.trim() || (sub ? `${subName(sub)} ${kind === "ee" ? "EE" : kind === "ia" ? "IA" : PROJECT_KINDS[kind].name}` : PROJECT_KINDS[kind].name);
+      S.projects = S.projects || [];
+      S.projects.push(newProject(kind, sub, title, due, Date.now()));
+      save(); renderLobby();
+    };
   }
 
   // Today's plan: the same plan as the new-tab page, ticked off in the same place

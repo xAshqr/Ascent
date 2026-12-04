@@ -36,7 +36,7 @@
     D.practice.points = D.practice.points || {};
   }
   // a view of D in the shape study-logic.js expects
-  const S = () => ({ profile: D.profile, sessions: D.sessions || [], cards: D.cards || [], activity: D.activity || { reviews: {} }, resources: D.resources || [], revlog: D.revlog || [], practice: D.practice || {} });
+  const S = () => ({ profile: D.profile, sessions: D.sessions || [], cards: D.cards || [], activity: D.activity || { reviews: {} }, resources: D.resources || [], revlog: D.revlog || [], practice: D.practice || {}, projects: D.projects || [] });
   const CAL = () => calendarFromDoc(D);
   const subjects = () => (D && D.profile && D.profile.subjects) || [];
   const graded = () => subjects().filter(s => !s.core);
@@ -130,14 +130,16 @@
     // blocks tick themselves once today's work covers them (study-logic.js, "proof")
     if (earnedTicks(s, plan, now).length) { change(d => { applyEarnedTicks(d, plan, now); }); plan = planDay(S(), cal, now); }
     const done = studiedToday(), goal = plan.minutes || (D.profile.plan && D.profile.plan.minutes) || 90;
+    const wk = weekSummary(s, now);
     $("tProgress").innerHTML = `<div class="card progress"><div class="row" style="justify-content:space-between"><b>${done} of ${goal} minutes</b><span class="small muted">${done >= goal ? "Goal done" : goal - done + " to go"}</span></div>
-      <div class="bar"><i style="width:${Math.min(100, (100 * done) / Math.max(1, goal))}%"></i></div></div>`;
+      <div class="bar"><i style="width:${Math.min(100, (100 * done) / Math.max(1, goal))}%"></i></div>
+      <div class="small muted" style="margin-top:6px">This week ${fmtMinutes(wk.total)}, ${wk.atGoal} of ${wk.daysSoFar} days at goal · last week ${fmtMinutes(wk.lastTotal)}</div></div>`;
 
     // top 3
     const tasks = lobbyTasks(s, cal, now);
-    const icon = { deadline: "⏰", review: "🃏", ranked: "📝", stale: "↻" };
+    const icon = { deadline: "⏰", review: "🃏", ranked: "📝", stale: "↻", milestone: "🎯" };
     $("tTasks").innerHTML = tasks.length ? tasks.map((t, i) => {
-      const href = t.kind === "deadline" ? t.href : t.kind === "review" ? "#review" : "#practice/" + encodeURIComponent(t.subject || "");
+      const href = t.kind === "deadline" ? t.href : t.kind === "milestone" ? "" : t.kind === "review" ? "#review" : "#practice/" + encodeURIComponent(t.subject || "");
       const ext = t.kind === "deadline" && href ? ' target="_blank" rel="noopener"' : "";
       return `<a class="card task" ${href ? `href="${esc(href)}"${ext}` : ""} data-i="${i}"><span class="ic">${icon[t.kind] || "•"}</span><span class="tx"><b>${esc(t.title)}</b><span class="small muted">${esc(t.detail || "")}</span></span>${href ? '<span class="chev">›</span>' : ""}</a>`;
     }).join("") : `<div class="card muted">Nothing urgent. Nice.</div>`;

@@ -451,3 +451,22 @@ aside.side .status { overflow-wrap: anywhere; display: -webkit-box; -webkit-line
 .focusbar select { width: auto; }
 .focusbar .fclock { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; min-width: 64px; text-align: center; }
 .tick.ok { color: var(--good, #3fb950); }
+
+/* Week check-in */
+.wkbars { position: relative; display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; height: 110px; margin-bottom: 8px; }
+.wkday { display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; gap: 4px; font-size: 11px; color: var(--scree); text-align: center; }
+.wkday i { display: block; min-height: 2px; border-radius: 4px 4px 0 0; background: color-mix(in srgb, var(--ink) 30%, transparent); }
+.wkday i.hit { background: var(--good); }
+.wkday.today span { color: var(--ink); font-weight: 700; }
+.wkday.future i { visibility: hidden; }
+.wkday span { height: 14px; }
+.wkgoal { position: absolute; left: 0; right: 0; border-top: 1px dashed color-mix(in srgb, var(--good) 70%, transparent); pointer-events: none; }
+/* Long projects */
+.proj { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 8px; }
+.proj summary { cursor: pointer; list-style: none; }
+.proj .late { color: var(--accent); }
+.proj .steps { display: grid; gap: 6px; margin-top: 8px; }
+.proj .step { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; font-size: 13px; }
+.proj .step input[type=checkbox] { width: auto; }
+.proj .step input[type=date] { width: auto; font-size: 12px; padding: 2px 4px; }
+.proj.add summary { color: var(--scree); }

@@ -64,6 +64,8 @@ function lobbyTasks(S, cal, now) {
     .sort((a, b) => dueOf(a).at - dueOf(b).at);
   const feeds = Object.fromEntries((cal?.feeds || []).map(f => [f.id, f]));
   for (const e of soon.slice(0, 2)) tasks.push({ kind: "deadline", title: e.title, detail: whenText(dueOf(e)), href: eventLink(e, feeds[e.feed]) });
+  for (const m of projectSteps(S, now, 7).slice(0, 3 - tasks.length))
+    tasks.push({ kind: "milestone", title: `${m.project.title}: ${m.step.name}`, detail: m.days < 0 ? `${-m.days} day${m.days === -1 ? "" : "s"} late` : m.days === 0 ? "Due today" : m.days === 1 ? "Due tomorrow" : `Due in ${m.days} days`, go: "projects", subject: m.project.subject });
 
   const due = dueCards(S.cards, now, null, S).length;
   if (due > 0) tasks.push({ kind: "review", title: "Review " + due + (due === 1 ? " card" : " cards"), detail: "Spaced repetition, all subjects", go: "review" });
@@ -260,6 +262,9 @@ function planDay(S, cal, now, opts = {}) {
     // a test session the week schedule put on today
     const slot = todayTests.find(x => x.test.subject === sub.id), test = slot ? slot.test : null;
     if (slot) { score += 1000 + (test.kind === "summative" ? 100 : 0) - test.days; reasons.push(`${test.kind} test ${whenOf(test)}`, `session ${slot.n} of ${slot.of}`); }
+    // a long-project step for this subject due within 5 days (IA, EE)
+    const ms = projectSteps(S, now, 5).find(m => m.project.subject === sub.id);
+    if (ms) { score += 60 - Math.max(0, ms.days) * 8; reasons.push(`${ms.project.title}: ${ms.step.name} ${ms.days <= 0 ? "due now" : "in " + ms.days + (ms.days === 1 ? " day" : " days")}`); }
     const last = lastStudied(S, sub, dayStartLocal(now)), gap = last ? Math.floor((now - last) / DAY) : null;
     if (gap === null) { score += 35; reasons.push("not studied yet"); }
     else { score += Math.min(21, gap) * 4; if (gap >= 3) reasons.push(`not studied for ${gap} days`); } // keeps counting for 3 weeks
@@ -273,7 +278,7 @@ function planDay(S, cal, now, opts = {}) {
     const cards = due.filter(c => c.subject === sub.id).length;
     score += Math.min(10, cards / 3);
     if (yest[sub.id] && !test) score -= 15; // interleave: rotate subjects day to day
-    return { sub, score, reasons, test, slot, stale, weak, rank: r, ts };
+    return { sub, score, reasons, test, slot, stale, weak, rank: r, ts, ms };
   }).sort((a, b) => b.score - a.score);
 
   const cardMin = due.length ? Math.min(20, Math.max(10, Math.ceil(due.length * 0.5 / 5) * 5)) : 0;
@@ -304,6 +309,7 @@ function planDay(S, cal, now, opts = {}) {
       else focus = `Recall for ${name}: blurt its topics from memory, then questions on what you missed`;
       action = { mode: "prep", topic: p.test.e.uid };
     }
+    else if (p.ms) { focus = `Work on ${p.ms.project.title}: ${p.ms.step.name}`; action = { mode: "home" }; }
     else if (p.weak.length) { focus = `Questions on ${p.weak[0].topic} (${p.weak[0].why}), then blurt it`; action = { mode: "questions", topic: p.weak[0].topic }; }
     else if (p.stale.length) { focus = `Re-check ${p.stale[0]} with practice questions`; action = { mode: "questions", topic: p.stale[0] }; }
     else if (p.rank.placement) { focus = paper ? `Ranked session: ${paper.title}` : "A ranked mock to set your peak"; action = paper ? { mode: "home" } : { mode: "mock" }; }
@@ -370,8 +376,10 @@ if (typeof module !== "undefined") Object.assign(module.exports, { eventLink });
 // Flashcards tick once 20 cards were reviewed today, or nothing is left to review.
 const PROOF = { share: 2 / 3, question: 4, blurt: 10, review: 25 / 60, session: 30, cards: 20 };
 function proofNeed(minutes) { return Math.max(5, Math.ceil(minutes * PROOF.share)); }
-function workToday(S, now) {
-  const from = dayStartLocal(now), to = from + DAY, isToday = at => at >= from && at < to;
+function workToday(S, now) { const from = dayStartLocal(now); return workBetween(S, from, dayStartLocal(from + DAY + 3600e3)); }
+/** Minutes of work per subject between two times, and how many flashcard reviews. */
+function workBetween(S, from, to) {
+  const isToday = at => at >= from && at < to;
   const mins = {}, add = (sub, m) => { if (sub) mins[sub] = (mins[sub] || 0) + m; };
   for (const f of S.activity?.focus || []) if (isToday(f.at)) add(f.subject, Number(f.minutes) || 0);
   for (const s of S.sessions || []) if (isToday(s.at)) add(s.subject, Number(s.minutes) || PROOF.session);
@@ -414,4 +422,61 @@ function applyEarnedTicks(doc, plan, now) {
   for (const a of add) t[a.key] = a.minutes;
   return true;
 }
-if (typeof module !== "undefined") Object.assign(module.exports, { workToday, earnedTicks, blockProgress, applyEarnedTicks, proofNeed, PROOF });
+if (typeof module !== "undefined") Object.assign(module.exports, { workToday, workBetween, earnedTicks, blockProgress, applyEarnedTicks, proofNeed, PROOF });
+
+// ---------- long projects: IA, EE and TOK milestones ----------
+// The deadlines Classroom only shows once they're close. Each project gets its steps spread
+// evenly between today and its final deadline (editable), and a step due within a week shows up
+// in Due soon; within five days it also pulls its subject into today's plan.
+const PROJECT_KINDS = {
+  ia: { name: "Internal assessment", steps: ["Topic and research question", "Background research and method", "Investigation or data done", "First draft to your teacher", "Final version"] },
+  ee: { name: "Extended essay", steps: ["Subject and topic chosen", "Research question agreed", "Research and sources", "First reflection (RPPF)", "First draft", "Interim reflection (RPPF)", "Final essay", "Final reflection and viva"] },
+  tokEssay: { name: "TOK essay", steps: ["Prescribed title chosen", "Plan, claims and examples", "First draft", "Final essay"] },
+  tokExhibition: { name: "TOK exhibition", steps: ["Prompt chosen", "Three objects chosen", "Commentary drafted", "Final exhibition"] },
+};
+function newProject(kind, subject, title, finalDue, now) {
+  const k = PROJECT_KINDS[kind] || PROJECT_KINDS.ia, n = k.steps.length;
+  const start = dayStartLocal(now), end = dayStartLocal(finalDue);
+  return {
+    id: "p" + now.toString(36) + Math.random().toString(36).slice(2, 6), kind, subject: subject || "", title: title || k.name, created: now,
+    steps: k.steps.map((name, i) => ({ name, due: i === n - 1 ? end : dayStartLocal(start + Math.round(((end - start) * (i + 1)) / n)), done: 0 })),
+  };
+}
+/** Steps not done, due within `days` (or late), soonest first: { project, step, days } */
+function projectSteps(S, now, days = 7) {
+  const today = dayStartLocal(now), out = [];
+  for (const p of S.projects || []) {
+    if (p.archived) continue;
+    const step = (p.steps || []).find(x => !x.done);
+    if (!step) continue;
+    const d = Math.round((dayStartLocal(step.due) - today) / DAY);
+    if (d <= days) out.push({ project: p, step, days: d });
+  }
+  return out.sort((a, b) => a.days - b.days);
+}
+if (typeof module !== "undefined") Object.assign(module.exports, { PROJECT_KINDS, newProject, projectSteps });
+
+// ---------- the weekly check-in ----------
+/** This week (Monday on) day by day, per subject, and last week's total, all in minutes of work. */
+function weekSummary(S, now) {
+  const goal = S.profile?.plan?.minutes ?? 90, mon = weekStart(now), days = [];
+  const bySubject = {};
+  for (let i = 0; i < 7; i++) {
+    const from = dayStartLocal(mon + i * DAY + 3600e3), to = dayStartLocal(from + DAY + 3600e3);
+    const w = from > now ? { mins: {} } : workBetween(S, from, to);
+    const total = Object.values(w.mins).reduce((n, m) => n + m, 0);
+    for (const [k, m] of Object.entries(w.mins)) bySubject[k] = (bySubject[k] || 0) + m;
+    days.push({ key: localDateKey(from), total, future: from > now, today: localDateKey(from) === localDateKey(now) });
+  }
+  const last = workBetween(S, dayStartLocal(mon - 7 * DAY + 3600e3), mon);
+  const lastTotal = Object.values(last.mins).reduce((n, m) => n + m, 0);
+  const past = days.filter(d => !d.future);
+  const graded = (S.profile?.subjects || []).filter(x => !x.core);
+  return {
+    goal, days, total: past.reduce((n, d) => n + d.total, 0), lastTotal,
+    atGoal: past.filter(d => d.total >= goal).length, daysSoFar: past.length,
+    bySubject: graded.map(x => ({ id: x.id, name: x.name, minutes: bySubject[x.id] || 0 })).sort((a, b) => b.minutes - a.minutes),
+  };
+}
+function fmtMinutes(m) { return m >= 60 ? `${Math.floor(m / 60)}h${m % 60 ? " " + (m % 60) + "m" : ""}` : `${m}m`; }
+if (typeof module !== "undefined") Object.assign(module.exports, { weekSummary, fmtMinutes });
