@@ -158,6 +158,14 @@
       <div class="pfocus">${esc(b.focus)}</div>
       <div class="pacts"><a class="btn sm" href="${esc(planLink(b).replace("study.html", ""))}">Start</a>${b.resource ? `<a class="btn ghost sm" href="${esc(b.resource.url)}" target="_blank">Open paper</a>` : ""}${tick(b.subject, b.done, b.minutes)}</div></div>`).join("")
       || `<div class="calm">Nothing planned. Add your subjects in Settings.</div>`;
+    $("lobPlan").insertAdjacentHTML("beforeend", p.boost ? `<div class="boostrow">${p.boost.on ? "30 extra minutes for tomorrow's tests" : "Tests tomorrow: want 30 more minutes for them?"} <a href="#" data-boost="${p.boost.on ? 0 : 1}">${p.boost.on ? "Undo" : "Add 30 min"}</a></div>` : "");
+    $("lobPlan").querySelectorAll("[data-boost]").forEach(a => a.onclick = ev => {
+      ev.preventDefault();
+      const day = localDateKey(Date.now());
+      S.activity.boost = S.activity.boost || {};
+      if (a.dataset.boost === "1") S.activity.boost[day] = true; else delete S.activity.boost[day];
+      save(); renderLobby();
+    });
     $("lobPlan").querySelectorAll("[data-done]").forEach(cb => cb.onchange = () => {
       const day = localDateKey(Date.now());
       S.activity.studied = S.activity.studied || {};

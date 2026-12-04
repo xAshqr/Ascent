@@ -120,16 +120,18 @@ test("summative or formative: from the wording", () => {
   assert.strictEqual(L.testKind({ title: "Quiz (summative)" }), "summative");
 });
 
-test("plan: a summative test is required and beats a formative one sooner", () => {
+test("plan: summative is required, formative recommended; both fit around each other", () => {
   const S = planState();
   const cal = { events: [
     { uid: "f", title: "French ab initio: vocab quiz", utc_ms: NOW + 1 * DAY },
     { uid: "s", title: "Math AI: Summative test calculus", utc_ms: NOW + 4 * DAY }] };
   const p = L.planDay(S, cal, NOW);
-  assert.strictEqual(p.blocks[0].subject, "math");
-  assert.strictEqual(p.blocks[0].need, "required");
   const fr = p.blocks.find(b => b.subject === "french");
   assert.ok(fr && fr.need === "recommended", JSON.stringify(p.blocks.map(b => [b.subject, b.need])));
+  // the quiz is tomorrow, so it has today; the summative gets 3 sessions on the days after
+  assert.deepStrictEqual(p.week.slice(1, 4).map(d => d.map(x => x.subject)), [["math"], ["math"], ["math"]]);
+  const day1 = L.planDay(S, cal, NOW + DAY).blocks.find(b => b.subject === "math");
+  assert.strictEqual(day1.need, "required");
 });
 
 test("plan: two tests next week still leave a slot for another subject", () => {
@@ -227,4 +229,84 @@ test("plan: a test sends you to its test prep", () => {
 test("underscore titles like y12_AIHL_Quiz_KN are tests, and a Math quiz counts", () => {
   const e = { title: "y12_AIHL_Quiz_KN" };
   assert.ok(L.isTestEvent(e)); assert.strictEqual(L.testKind(e, "math"), "summative");
+});
+
+// ---------- test weeks: planned backwards from the tests ----------
+const FRI = Date.parse("2026-12-04T16:00:00");
+const weekState = () => planState({ profile: { subjects: [sub("math", { name: "Math AI" }), sub("physics", { name: "Physics" }), sub("cs", { name: "Computer Science" }), sub("geo", { name: "Geography" }), sub("french", { name: "French ab initio" })], target: {} } });
+const weekCal = { events: [
+  { uid: "p", title: "Physics HL: Unit test", utc_ms: Date.parse("2026-12-07T09:00:00") },
+  { uid: "m", title: "Math AI HL: Quiz", utc_ms: Date.parse("2026-12-07T11:00:00") },
+  { uid: "c", title: "Computer Science HL: Topic test", utc_ms: Date.parse("2026-12-09T10:00:00") }] };
+function runWeek(S, cal, start, days) {
+  const out = [];
+  for (let i = 0; i < days; i++) {
+    const now = start + i * DAY, p = L.planDay(S, cal, now);
+    out.push(p);
+    S.activity.studied[L.localDateKey(now)] = Object.fromEntries(p.blocks.map(b => [b.subject, b.minutes]));
+  }
+  return out;
+}
+
+test("week: two tests Monday and one Wednesday each get spaced sessions, earliest first", () => {
+  const plans = runWeek(weekState(), weekCal, FRI, 5);
+  const subs = plans.map(p => p.blocks.map(b => b.subject).sort());
+  // Fri-Sun: both Monday tests every day (they can't fit otherwise); Mon-Tue: CS plus a free subject
+  assert.deepStrictEqual(subs.slice(0, 3), [["math", "physics"], ["math", "physics"], ["math", "physics"]]);
+  for (const p of plans.slice(3)) {
+    assert.ok(p.blocks.some(b => b.subject === "cs"));
+    assert.ok(p.blocks.some(b => !["cs", "math", "physics"].includes(b.subject)), "a free subject comes back");
+  }
+});
+
+test("week: a test with room starts early and leaves a free slot every day", () => {
+  const S = weekState();
+  const cal = { events: [weekCal.events[2]] }; // only the Wednesday test
+  const plans = runWeek(S, cal, Date.parse("2026-12-03T16:00:00"), 6);
+  const csDays = plans.map((p, i) => p.blocks.some(b => b.subject === "cs") ? i : -1).filter(i => i >= 0);
+  assert.strictEqual(csDays.length, 3);
+  assert.ok(csDays[0] <= 2, "starts well before the test: " + csDays);
+  assert.strictEqual(csDays[2], 5, "the day before the test");
+  for (const p of plans) assert.ok(p.blocks.some(b => b.subject !== "cs"));
+});
+
+test("week: work already done in the run-up counts", () => {
+  const S = weekState();
+  const sched = () => { const s = L.testSchedule(S, L.upcomingTests(weekCal, S.profile.subjects, FRI), FRI, 2);
+    return Object.entries(s.byDay).flatMap(([d, xs]) => xs.filter(x => x.test.subject === "cs").map(x => [+d, x.n, x.of])); };
+  // studying CS 3 and 4 days before the test is more than 6 days out: doesn't count yet
+  // studying it yesterday (6 days before) does: two sessions left, numbered 2 and 3
+  S.activity.studied[L.localDateKey(FRI - DAY)] = { cs: 45 };
+  const left = sched();
+  assert.strictEqual(left.length, 2, JSON.stringify(left));
+  assert.deepStrictEqual(left.map(x => x[1]), [2, 3]);
+  assert.strictEqual(left[1][0], 4, "the day before the test");
+});
+
+test("week: a subject with test sessions coming up doesn't also take the free slot", () => {
+  const S = weekState();
+  const p = L.planDay(S, { events: [weekCal.events[2]] }, FRI); // CS test in 5 days
+  assert.ok(p.blocks.filter(b => b.subject === "cs").length <= 1);
+  const free = p.blocks.find(b => !b.need);
+  assert.ok(free && free.subject !== "cs");
+});
+
+test("week: a test's blocks go from finding gaps, to recall, to a mock the day before", () => {
+  const plans = runWeek(weekState(), weekCal, FRI, 3);
+  const focus = plans.map(p => p.blocks.find(b => b.subject === "physics").focus);
+  assert.match(focus[0], /^Find the gaps/);
+  assert.match(focus[1], /^Recall/);
+  assert.match(focus[2], /^Timed mock/);
+});
+
+test("week: a heavy day before tests offers 30 more minutes, only if you take it", () => {
+  const S = weekState();
+  const sun = FRI + 2 * DAY, p = L.planDay(S, weekCal, sun);
+  assert.deepStrictEqual(p.boost, { minutes: 30, on: false });
+  assert.strictEqual(p.minutes, 90);
+  S.activity.boost = { [L.localDateKey(sun)]: true };
+  const q = L.planDay(S, weekCal, sun);
+  assert.strictEqual(q.minutes, 120);
+  assert.deepStrictEqual(q.blocks.map(b => b.minutes), [60, 60]);
+  assert.strictEqual(L.planDay(S, { events: [] }, sun).boost, null, "no offer on a normal day");
 });

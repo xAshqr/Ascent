@@ -189,6 +189,55 @@ function eventSubject(e, subjects) {
   return sortResource({ title: titleOf(e), from: "", url: e.url || "" }, subjects, {}).subject;
 }
 
+// ---------- test-week schedule ----------
+// Plans backwards from every test in the next 15 days, so tests on the same or nearby days don't
+// starve each other: a summative test gets 3 sessions spread over the 6 days before it, a
+// formative one 2 over 4 days (spacing beats cramming the same time into the last days). Sessions
+// already done in that window count. The day before a test always gets a session. Tests take at
+// most all but one slot a day while they can; only when they can't fit do they fill every slot.
+// Earlier tests place first, one session per round, so close tests share fairly.
+// Returns { tests, byDay: { dayIndex: [{ test, n, of, first, last }] } }, day 0 = today.
+const TEST_NEED = { summative: { sessions: 3, lead: 6 }, formative: { sessions: 2, lead: 4 } };
+function testSchedule(S, tests, now, slots) {
+  const day0 = dayStartLocal(now), dayKey = i => localDateKey(day0 + i * DAY + 12 * 3600e3);
+  const n = Math.max(1, slots), soft = n >= 2 ? n - 1 : n;
+  const byDay = {}, used = d => (byDay[d] || []).length, has = (d, sub) => (byDay[d] || []).some(x => x.test.subject === sub);
+  // one test per subject per day (two Physics items on Monday are one test to prepare for)
+  const seen = new Set(), list = [];
+  for (const t of [...tests].sort((a, b) => a.at - b.at || (a.kind === "summative" ? -1 : 1))) {
+    if (!t.subject) continue;
+    const k = t.subject + "|" + t.days; if (seen.has(k)) continue; seen.add(k); list.push(t);
+  }
+  const plans = list.map(t => {
+    const need = TEST_NEED[t.kind] || TEST_NEED.summative;
+    const a = Math.max(0, t.days - need.lead), b = t.days === 0 ? 0 : t.days - 1;
+    // days in the window before today when you already studied this subject
+    let before = 0;
+    for (let i = t.days - need.lead; i < 0; i++) if ((S.activity.studied?.[dayKey(i)] || {})[t.subject]) before++;
+    const k = Math.max(1, Math.min(b - a + 1, need.sessions - before));
+    // ideal days, evenly spread from a to b; placed in order: the day before, the first, then the middle
+    const ideal = [...new Set(Array.from({ length: k }, (_, i) => k === 1 ? b : Math.round(b - (b - a) * (k - 1 - i) / (k - 1))))];
+    const order = ideal.length > 1 ? [ideal[ideal.length - 1], ideal[0], ...ideal.slice(1, -1)] : ideal;
+    return { t, a, b, order, before, got: [] };
+  });
+  const place = (pl, target, crunch) => {
+    const days = []; for (let d = pl.a; d <= pl.b; d++) if (!has(d, pl.t.subject)) days.push(d);
+    days.sort((x, y) => Math.abs(x - target) - Math.abs(y - target) || y - x);
+    const pick = (crunch && days.includes(target) && used(target) < n) ? target
+      : days.find(d => used(d) < soft) ?? days.find(d => used(d) < n);
+    if (pick === undefined) return;
+    (byDay[pick] = byDay[pick] || []).push({ test: pl.t, plan: pl }); pl.got.push(pick);
+  };
+  const rounds = Math.max(0, ...plans.map(p => p.order.length));
+  for (let r = 0; r < rounds; r++) for (const pl of plans) if (r < pl.order.length) place(pl, pl.order[r], r === 0);
+  for (const pl of plans) pl.got.sort((x, y) => x - y);
+  for (const d of Object.keys(byDay)) byDay[d] = byDay[d].map(({ test, plan }) => {
+    const i = plan.got.indexOf(+d);
+    return { test, n: plan.before + i + 1, of: plan.before + plan.got.length, first: plan.before === 0 && i === 0, last: i === plan.got.length - 1 };
+  });
+  return { tests: list, byDay };
+}
+
 function planDay(S, cal, now, opts = {}) {
   const minutes = opts.minutes ?? S.profile.plan?.minutes ?? 90, count = opts.subjects ?? S.profile.plan?.subjects ?? 2;
   const subjects = S.profile.subjects.filter(s => !s.core);
@@ -201,17 +250,16 @@ function planDay(S, cal, now, opts = {}) {
     .map(x => ({ ...x, kind: testKind(x.e, x.subject), days: Math.max(0, Math.round((dayStartLocal(x.at) - dayStartLocal(now)) / DAY)) }));
   const due = dueCards(S.cards, now, null, S);
 
+  const n = Math.max(1, count);
+  const week = testSchedule(S, tests, now, n), todayTests = week.byDay[0] || [];
+  const whenOf = t => t.days === 0 ? "today" : t.days === 1 ? "tomorrow" : `in ${t.days} days`;
+
   const scored = subjects.map(sub => {
     const reasons = [], r = subjectRank(sub, S.sessions, now), ts = topicStatus(sub, S.sessions, now);
     let score = 0;
-    // the test that matters most: summative before formative, then the soonest
-    const test = tests.filter(t => t.subject === sub.id).sort((a, b) => (a.kind === "summative" ? 0 : 1) - (b.kind === "summative" ? 0 : 1) || a.at - b.at)[0];
-    if (test) {
-      const when = test.days === 0 ? "today" : test.days === 1 ? "tomorrow" : `in ${test.days} days`;
-      if (test.kind === "summative") score += 60 * (1 - test.days / 15) + (test.days <= 2 ? 30 : 0) + (test.days <= 7 ? 40 : 0);
-      else score += 30 * (1 - test.days / 15) + (test.days <= 1 ? 15 : 0);
-      reasons.push(`${test.kind} test ${when}`);
-    }
+    // a test session the week schedule put on today
+    const slot = todayTests.find(x => x.test.subject === sub.id), test = slot ? slot.test : null;
+    if (slot) { score += 1000 + (test.kind === "summative" ? 100 : 0) - test.days; reasons.push(`${test.kind} test ${whenOf(test)}`, `session ${slot.n} of ${slot.of}`); }
     const last = lastStudied(S, sub, dayStartLocal(now)), gap = last ? Math.floor((now - last) / DAY) : null;
     if (gap === null) { score += 35; reasons.push("not studied yet"); }
     else { score += Math.min(21, gap) * 4; if (gap >= 3) reasons.push(`not studied for ${gap} days`); } // keeps counting for 3 weeks
@@ -224,33 +272,36 @@ function planDay(S, cal, now, opts = {}) {
     if (weak.length && reasons.length < 2) reasons.push(weak.length === 1 ? `${weak[0].topic} needs work` : `${weak.length} weak topics`);
     const cards = due.filter(c => c.subject === sub.id).length;
     score += Math.min(10, cards / 3);
-    if (yest[sub.id] && !(test && test.days <= 3)) score -= 15; // interleave: rotate subjects day to day
-    return { sub, score, reasons, test, stale, weak, rank: r, ts };
+    if (yest[sub.id] && !test) score -= 15; // interleave: rotate subjects day to day
+    return { sub, score, reasons, test, slot, stale, weak, rank: r, ts };
   }).sort((a, b) => b.score - a.score);
 
   const cardMin = due.length ? Math.min(20, Math.max(10, Math.ceil(due.length * 0.5 / 5) * 5)) : 0;
-  // Tests take at most all but one slot, so the other subjects keep moving on test weeks; the
-  // most urgent test gets the slot, the others take turns as their dates come closer. Only right
-  // before a test (summative within 2 days, any test today or tomorrow) may tests fill every slot.
-  const n = Math.max(1, count), maxTests = n >= 2 ? n - 1 : n;
-  const crunch = p => p.test && (p.test.days <= 1 || (p.test.kind === "summative" && p.test.days <= 2));
-  const picks = [], held = [];
-  for (const p of scored) {
-    if (picks.length >= n) break;
-    if (p.test && !crunch(p) && picks.filter(x => x.test).length >= maxTests) { held.push(p); continue; }
-    picks.push(p);
-  }
-  for (const p of held) if (picks.length < n) picks.push(p); // nothing else to study
+  // today's test sessions come from the week schedule (it already left a free slot when it could);
+  // the rest go to whichever subjects need it most
+  // a subject whose test sessions are already planned for the coming days doesn't also take the
+  // free slot: that goes to something else, unless there's nothing else to study
+  const later = new Set(Object.entries(week.byDay).filter(([d]) => +d > 0).flatMap(([, xs]) => xs.map(x => x.test.subject)));
+  const picks = [...scored.filter(p => p.test || !later.has(p.sub.id)), ...scored.filter(p => !p.test && later.has(p.sub.id))].slice(0, n);
+  // a heavy test day (2+ test sessions, one of them for a test tomorrow or today) can take 30 more
+  // minutes, if you choose to; the extra goes to the test blocks
+  const testPicks = picks.filter(p => p.test).length;
+  const boostOffer = testPicks >= 2 && picks.some(p => p.test && p.test.days <= 1);
+  const boostOn = boostOffer && (opts.boost ?? !!S.activity.boost?.[today]);
   const each = Math.max(15, Math.round((minutes - cardMin) / picks.length / 5) * 5);
+  const extra = boostOn ? Math.round(30 / testPicks / 5) * 5 : 0;
   const blocks = picks.map(p => {
     const paper = S.resources.find(x => x.subject === p.sub.id && x.kind === "paper" && !(x.attempts || []).length);
     const fresh = Object.keys(p.ts).find(k => p.ts[k].state === "new");
     // what to do, and where in the Study lobby to do it (retrieval practice, never re-reading)
     let focus, action = { mode: "home" };
     if (p.test) {
-      focus = TEST_WORDS.test(titleOf(p.test.e))
-        ? `Prepare for "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}": a timed mock on its topics${paper ? `, or ${paper.title}` : ""}`
-        : `Prepare for the ${p.test.kind} test mentioned in "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}"${paper ? `; try ${paper.title}` : ""}`;
+      // the same stages as Study for a test: find the gaps, then recall after a gap, then a mock
+      const name = TEST_WORDS.test(titleOf(p.test.e)) ? `"${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}"` : `the ${p.test.kind} test in "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}"`;
+      const s = p.slot;
+      if (s.last && s.of > 1 && p.test.days <= 1) focus = `Timed mock for ${name}${paper ? ` (or ${paper.title})` : ""}, then go over what you dropped marks on`;
+      else if (s.first) focus = `Find the gaps for ${name}: questions on its topics, and explain anything shaky in simple words first`;
+      else focus = `Recall for ${name}: blurt its topics from memory, then questions on what you missed`;
       action = { mode: "prep", topic: p.test.e.uid };
     }
     else if (p.weak.length) { focus = `Questions on ${p.weak[0].topic} (${p.weak[0].why}), then blurt it`; action = { mode: "questions", topic: p.weak[0].topic }; }
@@ -259,9 +310,10 @@ function planDay(S, cal, now, opts = {}) {
     else if (fresh) { focus = `Practice questions on ${fresh}`; action = { mode: "questions", topic: fresh }; }
     else { focus = paper ? `Past paper: ${paper.title}` : "Mixed practice questions, then check against the mark scheme"; action = { mode: "questions", topic: "" }; }
     const need = p.test && p.test.kind === "summative" ? "required" : p.test ? "recommended" : "";
-    return { subject: p.sub.id, name: p.sub.name, minutes: each, focus, need, reasons: p.reasons.slice(0, 2), resource: paper || null, action, done: !!(S.activity.studied?.[today] || {})[p.sub.id] };
+    return { subject: p.sub.id, name: p.sub.name, minutes: each + (p.test ? extra : 0), focus, need, reasons: p.reasons.slice(0, 2), resource: paper || null, action, done: !!(S.activity.studied?.[today] || {})[p.sub.id] };
   });
-  return { minutes: cardMin + each * blocks.length, cards: { due: due.length, minutes: cardMin, done: !!(S.activity.studied?.[today] || {}).cards }, blocks };
+  const week7 = Array.from({ length: 7 }, (_, d) => (week.byDay[d] || []).map(x => ({ subject: x.test.subject, n: x.n, of: x.of, days: x.test.days - d })));
+  return { minutes: cardMin + blocks.reduce((t, b) => t + b.minutes, 0), boost: boostOffer ? { minutes: 30, on: boostOn } : null, week: week7, cards: { due: due.length, minutes: cardMin, done: !!(S.activity.studied?.[today] || {}).cards }, blocks };
 }
 function dayStartLocal(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
 
@@ -289,7 +341,7 @@ function planLink(b) {
   const a = b.action || { mode: "home" };
   return "study.html#practice/" + encodeURIComponent(b.subject) + (a.mode && a.mode !== "home" ? "/" + a.mode + (a.topic ? "/" + encodeURIComponent(a.topic) : "") : "");
 }
-if (typeof module !== "undefined") Object.assign(module.exports, { upcomingTests, planDay, gatePlanItems, lastStudied, testKind, isTestEvent, testDateFrom, weakTopics, planLink });
+if (typeof module !== "undefined") Object.assign(module.exports, { upcomingTests, planDay, testSchedule, gatePlanItems, lastStudied, testKind, isTestEvent, testDateFrom, weakTopics, planLink });
 
 // Where a calendar item should open: its own link (ManageBac task, Classroom assignment), else
 // the first link in its description, else that site's task list.

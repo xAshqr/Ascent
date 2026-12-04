@@ -165,3 +165,6 @@ nav.tabs .badge { position: absolute; top: 0; left: calc(50% + 8px); min-width: 
 #toast { position: fixed; left: 50%; bottom: calc(var(--tabh) + env(safe-area-inset-bottom) + 16px); transform: translate(-50%, 20px); opacity: 0; pointer-events: none;
   background: var(--ink); color: var(--paper); padding: 10px 16px; border-radius: 12px; font-size: 14px; max-width: 90vw; text-align: center; transition: .2s; z-index: 20; }
 #toast.on { opacity: 1; transform: translate(-50%, 0); }
+
+.boostrow { font-size: 14px; color: var(--scree); padding: 4px 2px 8px; }
+.boostrow a { color: var(--accent); font-weight: 600; margin-left: 6px; }

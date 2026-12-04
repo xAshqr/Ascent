@@ -151,6 +151,13 @@
       <div class="why">${esc(b.reasons.join(", ") || "keeps it fresh")}</div>
       <div>${esc(b.focus)}</div>
       <div class="acts"><a class="btn" href="${esc(blockLink(b))}">Start</a><a class="btn ghost" href="#focus/${encodeURIComponent(b.subject)}/${b.minutes}">Timer</a>${tick(b.subject, b.done, b.minutes)}</div></div>`).join("");
+    const p = plan;
+    $("tPlan").insertAdjacentHTML("beforeend", p.boost ? `<div class="boostrow">${p.boost.on ? "30 extra minutes for tomorrow's tests" : "Tests tomorrow: want 30 more minutes for them?"} <a href="#" data-boost="${p.boost.on ? 0 : 1}">${p.boost.on ? "Undo" : "Add 30 min"}</a></div>` : "");
+    $("tPlan").querySelectorAll("[data-boost]").forEach(a => a.onclick = ev => {
+      ev.preventDefault();
+      change(d => { d.activity.boost = d.activity.boost || {}; if (a.dataset.boost === "1") d.activity.boost[todayKey()] = true; else delete d.activity.boost[todayKey()]; });
+      drawToday();
+    });
     $("tPlan").querySelectorAll("[data-done]").forEach(cb => cb.onchange = () => {
       change(d => {
         d.activity.studied = d.activity.studied || {};

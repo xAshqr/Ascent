@@ -441,3 +441,7 @@ aside.side .status { overflow-wrap: anywhere; display: -webkit-box; -webkit-line
 .t-feynman { background: color-mix(in srgb, #3cb6a4 18%, transparent); color: #3cb6a4; }
 .t-mock { background: color-mix(in srgb, #ef8a3c 18%, transparent); color: #ef8a3c; }
 @media (max-width: 760px) { .step { grid-template-columns: 1fr auto; } }
+
+/* the optional 30 extra minutes on a heavy test day */
+.boostrow { grid-column: 1 / -1; font-size: 13px; color: var(--scree); padding: 2px 4px; }
+.boostrow a { color: var(--accent); font-weight: 600; margin-left: 6px; }

@@ -63,6 +63,8 @@ footer a { color: var(--muted); }
 .pblock .need.recommended { border: 1px solid var(--line); color: var(--muted); }
 .pblock .min { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .pblock .why { font-size: 13px; color: var(--accent); }
+.boostrow { grid-column: 1 / -1; font-size: 13px; color: var(--muted); padding: 2px 4px; }
+.boostrow a { color: var(--accent); font-weight: 600; margin-left: 6px; }
 .pblock .focus { font-size: 14px; color: var(--ink); }
 .pblock .acts { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .pblock .acts a { font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; }
@@ -229,7 +231,8 @@ function drawPlan() {
     <div class="why">${esc(b.reasons.join(", ") || "keeps it fresh")}</div>
     <div class="focus">${esc(b.focus)}</div>
     <div class="acts"><a href="${esc(planLink(b))}">Start</a>${b.resource ? `<a href="${esc(b.resource.url)}">Open paper</a>` : ""}${tick(b.subject, b.done)}</div></div>`).join("") +
-    (p.blocks.length > 1 ? `` : "");
+    p.boost ? `<div class="boostrow">${p.boost.on ? "30 extra minutes for tomorrow's tests" : "Tests tomorrow: want 30 more minutes for them?"} <a href="#" data-boost="${p.boost.on ? 0 : 1}">${p.boost.on ? "Undo" : "Add 30 min"}</a></div>` : "";
+  document.querySelectorAll("[data-boost]").forEach(a => a.onclick = ev => { ev.preventDefault(); setBoost(a.dataset.boost === "1"); });
   document.querySelectorAll("[data-done]").forEach(cb => cb.onchange = () => markStudied(cb.dataset.done, cb.checked, cb.dataset.done === "cards" ? p.cards.minutes : (p.blocks.find(b => b.subject === cb.dataset.done) || {}).minutes));
 }
 function drawGateLink(g) {
@@ -238,6 +241,16 @@ function drawGateLink(g) {
   a.hidden = false;
   a.textContent = g.status.locked ? "🔒 Games locked" : "Games open";
   a.title = g.status.why;
+}
+// the optional 30 extra minutes on a heavy test day
+async function setBoost(on) {
+  const fresh = (await invoke("study_load")).data || STUDY.raw, day = localDateKey(Date.now());
+  fresh.activity = fresh.activity || { reviews: {} };
+  fresh.activity.boost = fresh.activity.boost || {};
+  if (on) fresh.activity.boost[day] = true; else delete fresh.activity.boost[day];
+  await invoke("study_save", { data: fresh });
+  window.__TAURI__.event.emit("study_changed").catch(() => {});
+  await loadPlan();
 }
 async function markStudied(key, on, minutes) {
   // re-read first so nothing the Study lobby saved in the meantime is lost
