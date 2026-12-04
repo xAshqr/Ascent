@@ -141,7 +141,7 @@
     fillSubjects($("lSub"), false, true);
     for (const id of ["rvSub", "dSub"]) fillSubjects($(id), true);
     if (!resSubject || !subjects().some(s => s.id === resSubject)) resSubject = subjects()[0]?.id || null;
-    renderLobby(); renderResources(); renderLogTopics(); renderLogResources(); renderHistory(); renderCardTopics(); renderDeck(); renderReviewCount();
+    drawStarter(); renderLobby(); renderResources(); renderLogTopics(); renderLogResources(); renderHistory(); renderCardTopics(); renderDeck(); renderReviewCount();
     if (!setupDirty) renderSetup();
     renderClasses();
     if (window.Practice) Practice.render();
@@ -665,6 +665,26 @@
     if (!added) { msg($("iMsg"), skipped ? `Nothing new: ${skipped} line${skipped === 1 ? " was" : "s were"} already there or missing a back.` : "Paste some cards first.", true); return; }
     save(); $("iText").value = ""; renderDeck(); renderReviewCount(); renderLobby();
     msg($("iMsg"), `Imported ${added} card${added === 1 ? "" : "s"}${skipped ? `, skipped ${skipped}` : ""}. They're in Review as new cards.`);
+  });
+
+  // A starter deck for the subject picked above, if there is one (starter-decks.js): fills the box,
+  // then Import adds only the cards you don't have yet.
+  function starterFor(subjectId) {
+    if (typeof STARTER_DECKS === "undefined") return null;
+    const sub = subjects().find(s => s.id === subjectId); if (!sub) return null;
+    const lib = syllabusFor(sub);
+    const key = Object.keys(STARTER_DECKS).find(k => k === sub.id || (lib && SYLLABUS[k] === lib));
+    return key ? STARTER_DECKS[key] : null;
+  }
+  function drawStarter() {
+    const d = starterFor($("iSub").value), b = $("iStarter");
+    b.hidden = !d; if (d) b.textContent = `Use the starter deck: ${d.name}`;
+  }
+  $("iSub").addEventListener("change", drawStarter);
+  $("iStarter").addEventListener("click", () => {
+    const d = starterFor($("iSub").value); if (!d) return;
+    $("iText").value = d.lines.trim();
+    msg($("iMsg"), `${d.lines.trim().split("\n").length} cards ready. Check them, then Import.`);
   });
 
   function renderDeck() {
