@@ -117,6 +117,9 @@ pub(crate) struct Rules {
     /// Minutes after midnight when the gate starts locking each day. Before then (school, or a
     /// game that runs past midnight) everything stays open.
     pub starts_at: u16,
+    /// Bedtime, minutes after midnight (0 = off). On school nights (the next day isn't a free
+    /// day) games close from this time until 05:00, even if today's plan is done.
+    pub bedtime: u16,
 }
 
 impl Default for Rules {
@@ -130,6 +133,8 @@ impl Default for Rules {
             rest_days: vec![3, 5, 6],
             // after school
             starts_at: 15 * 60,
+            // off until you pick a time
+            bedtime: 0,
         }
     }
 }
@@ -230,6 +235,40 @@ pub(crate) fn stricter_or_same(old: &Rules, new: &Rules) -> bool {
             .all(|c| new.custom.iter().any(|n| norm(n) == norm(c)))
         && new.rest_days.iter().all(|d| old.rest_days.contains(d))
         && new.starts_at <= old.starts_at
+        && bedtime_stricter_or_same(old.bedtime, new.bedtime)
+}
+
+/// When the bedtime window ends in the morning.
+pub(crate) const BEDTIME_ENDS: u16 = 5 * 60;
+
+/// A bedtime as minutes since the evening before, so 00:30 counts as later than 23:00.
+fn bedtime_order(b: u16) -> u32 {
+    if b < BEDTIME_ENDS {
+        b as u32 + 24 * 60
+    } else {
+        b as u32
+    }
+}
+
+/// Turning bedtime on or making it earlier applies now; later or off waits 24 hours.
+pub(crate) fn bedtime_stricter_or_same(old: u16, new: u16) -> bool {
+    old == 0 || (new != 0 && bedtime_order(new) <= bedtime_order(old))
+}
+
+/// Is it bedtime now? Evenings count when tomorrow is a school day; after midnight (until
+/// 05:00) when today is.
+pub(crate) fn is_bedtime(rules: &Rules, weekday: u8, minute: u16) -> bool {
+    let b = rules.bedtime;
+    if !rules.enabled || b == 0 {
+        return false;
+    }
+    let school = |d: u8| !rules.rest_days.contains(&(d % 7));
+    if minute < BEDTIME_ENDS {
+        // after midnight: part of last night, which counts if today is a school day
+        ((b < BEDTIME_ENDS && minute >= b) || b >= BEDTIME_ENDS) && school(weekday)
+    } else {
+        b >= BEDTIME_ENDS && minute >= b && school(weekday + 1)
+    }
 }
 
 /// "15:00"
@@ -246,6 +285,16 @@ pub(crate) fn decide_at(
     studied: &serde_json::Value,
     has_profile: bool,
 ) -> GateStatus {
+    if is_bedtime(&f.rules, weekday, minute) && f.unlocked_day != today {
+        return GateStatus {
+            locked: true,
+            why: format!(
+                "Bedtime: games stay closed until {} on school nights.",
+                clock(BEDTIME_ENDS)
+            ),
+            left: Vec::new(),
+        };
+    }
     let status = decide(f, today, weekday, studied, has_profile);
     if status.locked && minute < f.rules.starts_at {
         return GateStatus {
@@ -664,7 +713,7 @@ pub async fn gate_rules(app: AppHandle, rules: Rules) -> Result<serde_json::Valu
         .filter(|c| !c.is_empty() && norm(c) != "ascent" && norm(c) != "msedgewebview2")
         .collect();
     rules.rest_days.retain(|d| *d < 7);
-    if rules.starts_at >= 24 * 60 {
+    if rules.starts_at >= 24 * 60 || rules.bedtime >= 24 * 60 {
         return Err("Pick a time between 00:00 and 23:59.".into());
     }
     rules.rest_days.sort_unstable();
@@ -946,6 +995,7 @@ mod tests {
             custom: vec![],
             rest_days: vec![],
             starts_at: 0,
+            bedtime: 0,
         }
     }
 
@@ -1073,6 +1123,59 @@ mod tests {
         assert!(!stricter_or_same(&f.rules, &later));
         assert!(stricter_or_same(&later, &f.rules));
         assert_eq!(Rules::default().starts_at, 900);
+    }
+
+    #[test]
+    fn bedtime_closes_games_on_school_nights() {
+        let mut f = file(&[("bio", "Biology")]);
+        f.rules.rest_days = vec![3, 5, 6]; // Thursday and the weekend
+        f.rules.starts_at = 15 * 60;
+        f.plan_day = "2026-12-07".into();
+        let done = json!({ "bio": 30 });
+        // off by default
+        assert!(!decide_at(&f, "2026-12-07", 0, 23 * 60 + 30, &done, true).locked);
+        f.rules.bedtime = 23 * 60;
+        // Monday 23:30, plan done, Tuesday is a school day: closed
+        let s = decide_at(&f, "2026-12-07", 0, 23 * 60 + 30, &done, true);
+        assert!(s.locked);
+        assert!(s.why.contains("Bedtime"));
+        // Monday 22:59: open
+        assert!(!decide_at(&f, "2026-12-07", 0, 22 * 60 + 59, &done, true).locked);
+        // Tuesday 01:00 (still Monday night): closed; Tuesday 05:00: the night is over
+        assert!(decide_at(&f, "2026-12-08", 1, 60, &done, true).locked);
+        assert!(!decide_at(&f, "2026-12-08", 1, 5 * 60, &json!({}), true).locked);
+        // Friday 23:30: Saturday is free, so no bedtime; Saturday 01:00 neither
+        assert!(!is_bedtime(&f.rules, 4, 23 * 60 + 30));
+        assert!(!is_bedtime(&f.rules, 5, 60));
+        // Sunday 23:30: Monday is school, so bedtime
+        assert!(is_bedtime(&f.rules, 6, 23 * 60 + 30));
+        // a bedtime after midnight (00:30) only starts then
+        f.rules.bedtime = 30;
+        assert!(!is_bedtime(&f.rules, 0, 23 * 60 + 30));
+        assert!(!is_bedtime(&f.rules, 1, 20));
+        assert!(is_bedtime(&f.rules, 1, 40));
+        // an emergency unlock opens it for that day
+        f.rules.bedtime = 23 * 60;
+        f.unlocked_day = "2026-12-07".into();
+        assert!(!decide_at(&f, "2026-12-07", 0, 23 * 60 + 30, &done, true).locked);
+        // turning it off isn't
+        f.rules.enabled = false;
+        assert!(!is_bedtime(&f.rules, 0, 23 * 60 + 30));
+    }
+
+    #[test]
+    fn bedtime_earlier_applies_now_later_waits() {
+        assert!(bedtime_stricter_or_same(0, 23 * 60)); // turning it on
+        assert!(bedtime_stricter_or_same(23 * 60, 22 * 60)); // earlier
+        assert!(!bedtime_stricter_or_same(23 * 60, 30)); // 00:30 is later than 23:00
+        assert!(bedtime_stricter_or_same(30, 23 * 60));
+        assert!(!bedtime_stricter_or_same(23 * 60, 0)); // turning it off
+        let mut old = rules();
+        old.bedtime = 23 * 60;
+        let mut later = old.clone();
+        later.bedtime = 23 * 60 + 30;
+        assert!(!stricter_or_same(&old, &later));
+        assert!(stricter_or_same(&later, &old));
     }
 
     #[test]

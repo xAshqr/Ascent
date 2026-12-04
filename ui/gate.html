@@ -91,9 +91,13 @@ details summary { cursor: pointer; color: var(--muted); font-size: 14px; }
           <b style="font-size:14px">Locks from</b> <small>each day; before this time (school, or a game that runs past midnight) everything's open</small>
           <div><input type="time" id="startsAt" style="font:15px var(--body);padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"></div>
         </div>
+        <div>
+          <b style="font-size:14px">Bedtime</b> <small>on school nights (the next day isn't a free day), games close from this time until 05:00, even with the plan done. Leave it empty for no bedtime.</small>
+          <div class="row" style="gap:8px"><input type="time" id="bedtime" style="font:15px var(--body);padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink)"><button class="btn ghost" type="button" id="noBed" style="padding:3px 10px">No bedtime</button></div>
+        </div>
         <div id="pending"></div>
         <div class="row"><button class="btn" id="save">Save</button><span class="err" id="rulesMsg"></span></div>
-        <small>Blocking more, removing a free day or an earlier lock time applies right away. Blocking less, adding a free day, a later lock time or turning the gate off waits 24 hours, so it can't be done in a weak moment.</small>
+        <small>Blocking more, removing a free day, an earlier lock time or an earlier bedtime applies right away. Blocking less, adding a free day, a later lock time, a later bedtime or no bedtime, or turning the gate off waits 24 hours, so it can't be done in a weak moment.</small>
       </div>
     </details>
   </section>
@@ -197,6 +201,8 @@ function drawRules() {
   gEl("groups").innerHTML = G.groups.map(g => `<label class="opt"><input type="checkbox" data-group="${gEsc(g.id)}" ${r.groups.includes(g.id) ? "checked" : ""}> <span>${gEsc(g.name)}</span></label>`).join("");
   gEl("custom").value = r.custom.join(", ");
   gEl("startsAt").value = hhmm(r.starts_at ?? 900);
+  gEl("bedtime").value = r.bedtime ? hhmm(r.bedtime) : "";
+  gEl("noBed").onclick = () => { gEl("bedtime").value = ""; };
   gEl("days").innerHTML = WEEKDAYS.map((d, i) => `<label><input type="checkbox" data-day="${i}" ${r.rest_days.includes(i) ? "checked" : ""}> ${d}</label>`).join("");
 }
 function drawPending() {
@@ -210,6 +216,9 @@ function drawPending() {
   const newRest = p.rules.rest_days.filter(d => !G.rules.rest_days.includes(d)).map(d => WEEKDAYS[d]);
   if (newRest.length) what.push("adds free day " + newRest.join(", "));
   if (p.rules.starts_at > G.rules.starts_at) what.push("the gate locks from " + hhmm(p.rules.starts_at) + " instead of " + hhmm(G.rules.starts_at));
+  const bedOrder = b => (b < 300 ? b + 1440 : b);
+  if (G.rules.bedtime && !p.rules.bedtime) what.push("bedtime turns off");
+  else if (G.rules.bedtime && bedOrder(p.rules.bedtime) > bedOrder(G.rules.bedtime)) what.push("bedtime moves to " + hhmm(p.rules.bedtime));
   if (!what.length) what.push("your other changes apply");
   gEl("pending").innerHTML = `<div class="pending">On ${gEsc(when)}: ${gEsc(what.join("; "))}. <button class="btn ghost" id="cancelPending" style="padding:3px 10px;margin-left:6px">Cancel</button></div>`;
   gEl("cancelPending").onclick = async () => { draw(await invoke("gate_cancel_pending")); rulesDrawn = false; drawRules(); };
@@ -221,6 +230,8 @@ gEl("save").onclick = async () => {
     custom: gEl("custom").value.split(",").map(s => s.trim()).filter(Boolean),
     rest_days: [...document.querySelectorAll("[data-day]")].filter(c => c.checked).map(c => +c.dataset.day),
     starts_at: minutes(gEl("startsAt").value),
+    // 00:00 can't be a bedtime (0 means none), so it's taken as 00:01
+    bedtime: gEl("bedtime").value ? Math.max(1, minutes(gEl("bedtime").value)) : 0,
   };
   try {
     const g = await invoke("gate_rules", { rules });
