@@ -549,7 +549,7 @@ pub(crate) fn show_gate(app: &AppHandle, message: Option<String>) {
 pub(crate) fn gate_loop(app: AppHandle) {
     let mut sys = System::new();
     let mut last_shown = 0u64;
-    #[cfg_attr(not(windows), allow(unused_variables, unused_assignments))]
+    #[cfg(windows)]
     let mut tick: u64 = 0;
     loop {
         let status = refresh_status(&app);
@@ -591,8 +591,8 @@ pub(crate) fn gate_loop(app: AppHandle) {
             if win::take_focus_request(&app) {
                 show_gate_or_window(&app);
             }
+            tick += 1;
         }
-        tick += 1;
         std::thread::sleep(Duration::from_secs(2));
     }
 }
