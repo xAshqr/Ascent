@@ -177,6 +177,7 @@ function lastStudied(S, sub, before = Infinity) {
   for (const a of S.practice?.attempts || []) if (attemptSubject(S, a) === sub.id) upd(a.at);
   for (const b of [...(S.practice?.blurts || []), ...(S.practice?.feynman || [])]) if (b.subject === sub.id) upd(b.at);
   for (const s of S.sessions) if (s.subject === sub.id) upd(s.at);
+  for (const f of S.activity?.focus || []) if (f.subject === sub.id) upd(f.at);
   const cardSub = {}; for (const c of S.cards) cardSub[c.id] = c.subject;
   for (const l of S.revlog || []) if (cardSub[l.c] === sub.id) upd(l.at);
   for (const [day, subs] of Object.entries(S.activity.studied || {})) {

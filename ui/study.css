@@ -470,3 +470,4 @@ aside.side .status { overflow-wrap: anywhere; display: -webkit-box; -webkit-line
 .proj .step input[type=checkbox] { width: auto; }
 .proj .step input[type=date] { width: auto; font-size: 12px; padding: 2px 4px; }
 .proj.add summary { color: var(--scree); }
+.focusbar[hidden] { display: none; }
