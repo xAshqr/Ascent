@@ -5,6 +5,7 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod adblock;
 mod calendar;
 mod capture;
 mod commands;
@@ -19,6 +20,7 @@ mod layout;
 mod menu;
 mod protection;
 mod sheet;
+mod sleep;
 mod study;
 mod suggest;
 mod sync;
@@ -105,6 +107,11 @@ struct Tab {
     workspace: String,
     /// Private tab: nothing saved (cookies, history, session, Study resources)
     private: bool,
+    /// Unloaded to save memory after a while in the background (sleep.rs); reloads when shown
+    asleep: bool,
+    /// When this tab was last shown or left (ms), for sleeping
+    #[serde(skip)]
+    seen: u64,
 }
 
 struct Browser {
@@ -281,6 +288,8 @@ struct Prefs {
     focus_block: bool,
     /// Tell websites Ascent is Safari (fixes Google Docs warnings). Off = WebKit's own identity.
     safari_ua: bool,
+    /// Block requests to ad and tracking servers (Windows; adblock.rs). Applies to new tabs.
+    ad_block: bool,
     /// Share of the page the left split pane gets (dragged by the user)
     split_ratio: f64,
     /// Side panel width (dragged by the user)
@@ -305,6 +314,7 @@ impl Default for Prefs {
             panel_open: false,
             focus_block: true,
             safari_ua: true,
+            ad_block: true,
             split_ratio: 0.5,
             panel_w: geometry::PANEL_W,
             distractions: [
@@ -733,6 +743,10 @@ fn main() {
             }
             let protection_handle = handle.clone();
             std::thread::spawn(move || protection_loop(protection_handle));
+            let sleep_handle = handle.clone();
+            std::thread::spawn(move || sleep::sleep_loop(sleep_handle));
+            let ads_handle = handle.clone();
+            std::thread::spawn(move || adblock::ads_loop(ads_handle));
             let update_handle = handle.clone();
             std::thread::spawn(move || update_loop(update_handle));
 

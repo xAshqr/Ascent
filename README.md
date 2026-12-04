@@ -99,6 +99,12 @@ Study data syncs between your Mac, PC and iPhone through your own free Supabase 
 
 Every site is checked against public phishing and malware domain lists ([malware-filter](https://gitlab.com/malware-filter) by curben, CC BY-SA 4.0), refreshed twice a day. Matching happens on your Mac; nothing you browse is sent anywhere. Finished downloads are marked as coming from the internet (the Mac's quarantine flag, Windows' Mark of the Web), so macOS checks a downloaded app before it first opens and SmartScreen checks programs on Windows.
 
+## Ads and memory
+
+**Ad blocking (Windows):** requests to known ad and tracking servers (Peter Lowe's list from pgl.yoyo.org, about 3,500 domains, refreshed daily) are stopped before they load. Turn it off with Develop → Block Ads; it applies to new tabs. On the Mac it isn't there yet: WebKit needs a compiled rule list for it, which can't be tested on GitHub's checks.
+
+**Tab sleeping:** a tab left in the background for 30 minutes is unloaded to free memory and shows dimmed; opening it loads it again. Never put to sleep: the tab you're on (and its split partner), private tabs, Ascent's own pages, and music, video-call and Discord tabs.
+
 ## Tests
 
 ```

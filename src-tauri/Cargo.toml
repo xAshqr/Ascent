@@ -22,7 +22,8 @@ sysinfo = "0.33"
 keyring = { version = "3", features = ["apple-native", "windows-native"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 
-# Windows: catching Ctrl shortcuts inside WebView2 (winkeys.rs); versions match Tauri's own
+# Windows: catching Ctrl shortcuts (winkeys.rs) and ad requests (adblock.rs) inside WebView2;
+# versions match Tauri's own
 [target.'cfg(windows)'.dependencies]
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse"] }
+windows = { version = "0.62", features = ["Win32_UI_Input_KeyboardAndMouse", "Win32_System_Com"] }

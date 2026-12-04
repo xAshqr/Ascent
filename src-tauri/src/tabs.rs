@@ -97,9 +97,23 @@ pub(crate) fn open_tab_with(
             loading: true,
             workspace: ws,
             private,
+            asleep: false,
+            seen: now_ms(),
         });
         id
     };
+    build_tab_webview(app, id, target, private)?;
+    activate(app, id);
+    Ok(id)
+}
+
+/// Makes the web view for an existing tab: a new one, or a sleeping one waking up.
+pub(crate) fn build_tab_webview(
+    app: &AppHandle,
+    id: u32,
+    target: WebviewUrl,
+    private: bool,
+) -> Result<(), String> {
     let window = app.get_window("main").ok_or("main window missing")?;
 
     let new_window_app = app.clone();
@@ -317,8 +331,8 @@ pub(crate) fn open_tab_with(
         )
         .map_err(|e| e.to_string())?;
     winkeys::hook(app, &wv);
-    activate(app, id);
-    Ok(id)
+    adblock::hook(app, &wv);
+    Ok(())
 }
 
 pub(crate) fn active_webview(app: &AppHandle) -> Option<tauri::Webview> {
@@ -341,6 +355,32 @@ pub(crate) fn activate(app: &AppHandle, id: u32) {
         };
         if b.active != Some(id) {
             b.previous = b.active;
+        }
+        let now = now_ms();
+        let was = b.active;
+        let mut wake = None;
+        for t in b.tabs.iter_mut() {
+            if Some(t.id) == was || t.id == id {
+                t.seen = now;
+            }
+            if t.id == id && t.asleep {
+                t.asleep = false;
+                wake = Some((t.url.clone(), t.private));
+            }
+        }
+        if let Some((url, private)) = wake {
+            // after whatever called this returns (it may be a WebView2 callback, where making a
+            // web view deadlocks on Windows)
+            let h = app.clone();
+            later(app, move || {
+                if h.get_webview(&label(id)).is_none() {
+                    let _ = build_tab_webview(&h, id, restore_target(&url), private);
+                }
+                refresh(&h);
+                if let Some(wv) = h.get_webview(&label(id)) {
+                    let _ = wv.set_focus();
+                }
+            });
         }
         b.active = Some(id);
         b.workspace = ws.clone();

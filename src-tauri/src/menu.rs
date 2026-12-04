@@ -107,6 +107,7 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
             "toggle_ua",
             "Identify as Safari (on/off, new tabs)",
         )?)
+        .item(&plain("toggle_ads", "Block Ads (on/off, new tabs)")?)
         .build()?;
     let bookmarks = SubmenuBuilder::new(app, "Bookmarks")
         .item(&item("bookmark", "Add or Remove Bookmark", "CmdOrCtrl+D")?)
@@ -317,6 +318,21 @@ pub(crate) fn run_action(app: &AppHandle, id: &str) {
                         "New tabs identify as Safari"
                     } else {
                         "New tabs use WebKit's own identity"
+                    },
+                );
+            }
+            "toggle_ads" => {
+                let on = !prefs(app).ad_block;
+                update_prefs(app, |p| p.ad_block = on);
+                let _ = app.emit_to(
+                    "ui",
+                    "toast",
+                    if !cfg!(windows) {
+                        "Ad blocking only works on Windows for now"
+                    } else if on {
+                        "Ads blocked in new tabs"
+                    } else {
+                        "Ads allowed in new tabs"
                     },
                 );
             }

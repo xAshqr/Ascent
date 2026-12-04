@@ -54,6 +54,7 @@ body.vertical #bar { top: 0; }
 .tab.loading .fav, .tab.loading .mono { display: none; }
 .tab .dot { display: none; }
 .tab.loading .dot { display: block; }
+.tab.asleep:not(.on) { opacity: .55; }
 @keyframes pulse { to { opacity: .2; } }
 .tab.priv { background: #2a2f3d; color: #c9cede; }
 .tab.priv.on { background: #353b4c; color: #fff; }
@@ -211,7 +212,7 @@ function iconHtml(url, title) {
 
 function tabHtml(t, s) {
   const inSplit = s.split && s.split.includes(t.id);
-  return `<div class="tab ${t.id === s.active ? "on" : ""} ${t.loading ? "loading" : ""} ${t.private ? "priv" : ""}" role="tab" aria-selected="${t.id === s.active}" data-id="${t.id}" title="${esc(t.title)}\n${esc(t.url)}">
+  return `<div class="tab ${t.id === s.active ? "on" : ""} ${t.loading ? "loading" : ""} ${t.private ? "priv" : ""} ${t.asleep ? "asleep" : ""}" role="tab" aria-selected="${t.id === s.active}" data-id="${t.id}" title="${esc(t.title)}\n${esc(t.url)}${t.asleep ? "\nSleeping to save memory: reloads when you open it" : ""}">
     <span class="dot"></span>${iconHtml(t.url, t.title)}${inSplit ? '<span class="sp" title="In split view">◫</span>' : ""}${t.private ? '<span class="pv" title="Private tab: nothing is saved">Private</span>' : ""}<span class="t">${esc(t.title)}</span>
     <button class="x" data-close="${t.id}" aria-label="Close tab">✕</button></div>`;
 }
