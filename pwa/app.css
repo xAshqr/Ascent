@@ -168,3 +168,4 @@ nav.tabs .badge { position: absolute; top: 0; left: calc(50% + 8px); min-width: 
 
 .boostrow { font-size: 14px; color: var(--scree); padding: 4px 2px 8px; }
 .boostrow a { color: var(--accent); font-weight: 600; margin-left: 6px; }
+.tick.ok { color: var(--good, #3fb950); }

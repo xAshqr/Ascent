@@ -120,12 +120,15 @@
 
   // ---------- Today ----------
   const todayKey = () => localDateKey(Date.now());
-  function studiedToday() { const t = ((D.activity || {}).studied || {})[todayKey()] || {}; return Object.values(t).reduce((n, m) => n + (Number(m) || 0), 0); }
+  // minutes of real work today (Focus timer, questions, blurts, sessions, flashcards): study-logic.js
+  function studiedToday() { return Object.values(workToday(S(), Date.now()).mins).reduce((n, m) => n + m, 0); }
   function drawToday() {
     if (!D || !D.profile) return;
     const now = Date.now(), cal = CAL(), s = S();
     $("tDate").textContent = new Date().toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" });
-    const plan = planDay(s, cal, now);
+    let plan = planDay(s, cal, now);
+    // blocks tick themselves once today's work covers them (study-logic.js, "proof")
+    if (earnedTicks(s, plan, now).length) { change(d => { applyEarnedTicks(d, plan, now); }); plan = planDay(S(), cal, now); }
     const done = studiedToday(), goal = plan.minutes || (D.profile.plan && D.profile.plan.minutes) || 90;
     $("tProgress").innerHTML = `<div class="card progress"><div class="row" style="justify-content:space-between"><b>${done} of ${goal} minutes</b><span class="small muted">${done >= goal ? "Goal done" : goal - done + " to go"}</span></div>
       <div class="bar"><i style="width:${Math.min(100, (100 * done) / Math.max(1, goal))}%"></i></div></div>`;
@@ -142,28 +145,24 @@
     // the plan
     const left = (plan.cards.done ? 0 : plan.cards.minutes) + plan.blocks.filter(b => !b.done).reduce((n, b) => n + b.minutes, 0);
     $("planHead").innerHTML = `Today's plan <span style="text-transform:none;letter-spacing:0;font-weight:400"> · ${plan.minutes} min${left ? `, ${left} to go` : ", all done"}</span>`;
-    const tick = (key, on, min) => `<label class="tick"><input type="checkbox" data-done="${esc(key)}" data-min="${min}" ${on ? "checked" : ""}> Done</label>`;
+    const tick = (key, on) => {
+      if (on) return `<span class="tick ok">✓ Done</span>`;
+      const g = blockProgress(S(), plan, key, now);
+      return `<span class="tick">${g.got} of ${g.need} ${g.unit}</span>`;
+    };
     const cards = plan.cards.minutes ? `<div class="card pblock ${plan.cards.done ? "done" : ""}"><div class="tp"><b>Flashcards</b><span class="small muted">${plan.cards.minutes} min</span></div>
       <div class="why">${plan.cards.due} due today · warm up with quick recall</div>
-      <div class="acts"><a class="btn" href="#review">Start</a>${tick("cards", plan.cards.done, plan.cards.minutes)}</div></div>` : "";
+      <div class="acts"><a class="btn" href="#review">Start</a>${tick("cards", plan.cards.done)}</div></div>` : "";
     $("tPlan").innerHTML = cards + plan.blocks.map(b => `<div class="card pblock ${b.done ? "done" : ""}">
       <div class="tp"><b>${esc(b.name)}${b.need ? `<span class="need ${b.need}">${b.need === "required" ? "Required" : "Recommended"}</span>` : ""}</b><span class="small muted">${b.minutes} min</span></div>
       <div class="why">${esc(b.reasons.join(", ") || "keeps it fresh")}</div>
       <div>${esc(b.focus)}</div>
-      <div class="acts"><a class="btn" href="${esc(blockLink(b))}">Start</a><a class="btn ghost" href="#focus/${encodeURIComponent(b.subject)}/${b.minutes}">Timer</a>${tick(b.subject, b.done, b.minutes)}</div></div>`).join("");
+      <div class="acts"><a class="btn" href="${esc(blockLink(b))}">Start</a><a class="btn ghost" href="#focus/${encodeURIComponent(b.subject)}/${b.minutes}">Timer</a>${tick(b.subject, b.done)}</div></div>`).join("");
     const p = plan;
     $("tPlan").insertAdjacentHTML("beforeend", p.boost ? `<div class="boostrow">${p.boost.on ? "30 extra minutes for tomorrow's tests" : "Tests tomorrow: want 30 more minutes for them?"} <a href="#" data-boost="${p.boost.on ? 0 : 1}">${p.boost.on ? "Undo" : "Add 30 min"}</a></div>` : "");
     $("tPlan").querySelectorAll("[data-boost]").forEach(a => a.onclick = ev => {
       ev.preventDefault();
       change(d => { d.activity.boost = d.activity.boost || {}; if (a.dataset.boost === "1") d.activity.boost[todayKey()] = true; else delete d.activity.boost[todayKey()]; });
-      drawToday();
-    });
-    $("tPlan").querySelectorAll("[data-done]").forEach(cb => cb.onchange = () => {
-      change(d => {
-        d.activity.studied = d.activity.studied || {};
-        const t = d.activity.studied[todayKey()] = d.activity.studied[todayKey()] || {};
-        if (cb.checked) t[cb.dataset.done] = Number(cb.dataset.min) || 1; else delete t[cb.dataset.done];
-      });
       drawToday();
     });
     drawDue(cal, now);
@@ -453,7 +452,7 @@
       if (!fcSub) { const p = planDay(S(), CAL(), Date.now()).blocks.find(b => !b.done); fcSub = p ? p.subject : (graded()[0] || {}).id; }
       const mins = [10, 15, 25, 45, 60]; if (!mins.includes(fcMin)) mins.push(fcMin);
       body.innerHTML = `<div class="card stack">
-        <p style="margin:0">Pick a subject and go. When the time's up it's added to today's minutes (${done} so far) and ticks that subject off today's plan.</p>
+        <p style="margin:0">Pick a subject and go. When the time's up it counts as proof for today's plan (${done} minutes of work so far): a block ticks itself at two thirds of its minutes.</p>
         <select id="fcS" class="sel" aria-label="Subject">${graded().map(s => `<option value="${esc(s.id)}" ${s.id === fcSub ? "selected" : ""}>${esc(s.name)}</option>`).join("")}</select>
         <div class="seg" id="fcLen" style="justify-self:start;flex-wrap:wrap">${mins.sort((a, b) => a - b).map(m => `<button type="button" data-l="${m}" aria-pressed="${m === fcMin}">${m}</button>`).join("")}</div>
         <button class="btn wide" type="button" id="fcGo">Start ${fcMin} minutes</button></div>`;
@@ -471,10 +470,11 @@
       const mins = early ? Math.round((Date.now() - fc.start) / 60000) : fc.minutes, sub = fc.subject;
       fc = null; keepFocus();
       if (mins >= 1) {
+        const at = Date.now() - mins * 60000;
         change(d => {
-          d.activity.studied = d.activity.studied || {};
-          const t = d.activity.studied[todayKey()] = d.activity.studied[todayKey()] || {};
-          t[sub] = (Number(t[sub]) || 0) + mins;
+          d.activity = d.activity || { reviews: {} };
+          d.activity.focus = d.activity.focus || [];
+          d.activity.focus.push({ id: uid(), subject: sub, minutes: mins, at });
         });
         toast(`${mins} minutes of ${subName(sub)} added to today`);
       }

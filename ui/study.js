@@ -58,9 +58,63 @@
   }
   function setStatus(t, bad) { $("status").textContent = t; $("status").classList.toggle("err", !!bad); }
 
+  // ---------- Focus: a study timer whose minutes count as proof for today's plan ----------
+  // While it runs the gate stays shut, so the time goes on studying. It survives closing the page:
+  // the start and end are kept in localStorage, and a timer that ended meanwhile is counted.
+  const Focus = (() => {
+    const KEY = "ascent-focus";
+    let cur = null, offerSub = null, offerMin = 25, tick = null;
+    try { cur = JSON.parse(localStorage.getItem(KEY) || "null"); } catch {}
+    const keep = () => { try { cur ? localStorage.setItem(KEY, JSON.stringify(cur)) : localStorage.removeItem(KEY); } catch {} };
+    const clock = ms => { const t = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
+    function log(minutes) {
+      if (minutes < 1) return;
+      S.activity.focus = S.activity.focus || [];
+      S.activity.focus.push({ id: uid(), subject: cur.subject, minutes, at: cur.start });
+      setStatus(`${minutes} minutes of ${subName(cur.subject)} counted for today`);
+      save(); render();
+    }
+    function finish(early) {
+      if (!cur) return;
+      const minutes = early ? Math.floor((Math.min(Date.now(), cur.end) - cur.start) / 60000) : cur.minutes;
+      log(minutes); cur = null; keep(); draw();
+    }
+    function draw() {
+      clearInterval(tick);
+      const bar = $("focusBar");
+      if (!bar) return;
+      if (cur && Date.now() >= cur.end) { finish(false); return; }
+      if (cur) {
+        bar.hidden = false;
+        bar.innerHTML = `<b>${esc(subName(cur.subject))}</b><span class="fclock" id="fClock">${clock(cur.end - Date.now())}</span>
+          <button class="btn sm" type="button" id="fDone">Finish now</button><button class="btn ghost sm" type="button" id="fStop">Cancel</button>`;
+        $("fDone").onclick = () => finish(true);
+        $("fStop").onclick = () => { cur = null; keep(); draw(); };
+        tick = setInterval(() => {
+          if (!cur) return clearInterval(tick);
+          if (Date.now() >= cur.end) { finish(false); return; }
+          const c = $("fClock"); if (c) c.textContent = clock(cur.end - Date.now());
+        }, 1000);
+      } else if (offerSub) {
+        bar.hidden = false;
+        const mins = [...new Set([10, 15, 25, 45, 60, offerMin])].sort((a, b) => a - b);
+        bar.innerHTML = `<span>Focus timer</span><select id="fSub">${graded().map(x => `<option value="${esc(x.id)}" ${x.id === offerSub ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select>
+          <select id="fMin">${mins.map(m => `<option value="${m}" ${m === offerMin ? "selected" : ""}>${m} min</option>`).join("")}</select>
+          <button class="btn sm" type="button" id="fGo">Start</button><button class="btn ghost sm" type="button" id="fNo">Close</button>`;
+        $("fGo").onclick = () => { const m = +$("fMin").value || 25; cur = { subject: $("fSub").value, minutes: m, start: Date.now(), end: Date.now() + m * 60000 }; offerSub = null; keep(); draw(); };
+        $("fNo").onclick = () => { offerSub = null; draw(); };
+      } else bar.hidden = true;
+    }
+    return {
+      offer(subject, minutes) { if (cur) return draw(); offerSub = subject || graded()[0]?.id; offerMin = Math.min(120, Math.max(5, minutes || 25)); draw(); },
+      draw,
+    };
+  })();
+
   // ---------- routing ----------
   function route() {
     const [h, arg, pmode, ptopic] = location.hash.slice(1).split("/");
+    if (h === "focus") { Focus.offer(arg && decodeURIComponent(arg), +pmode || 25); history.replaceState(null, "", "#lobby"); }
     const v = VIEWS.includes(h) ? h : "lobby";
     for (const x of VIEWS) $("v-" + x).classList.toggle("on", x === v);
     // pages reached from inside another one keep that one highlighted
@@ -145,18 +199,25 @@
   // Today's plan: the same plan as the new-tab page, ticked off in the same place
   function renderPlan(now) {
     let p; try { p = planDay(S, CAL, now); } catch (err) { $("lobPlan").innerHTML = ""; return; }
+    // blocks tick themselves once today's work covers them (study-logic.js, "proof")
+    if (applyEarnedTicks(S, p, now)) { save(); p = planDay(S, CAL, now); }
     invoke("gate_plan", { day: localDateKey(now), items: gatePlanItems(p) }).catch(() => {});
     const left = (p.cards.done ? 0 : p.cards.minutes) + p.blocks.filter(b => !b.done).reduce((n, b) => n + b.minutes, 0);
     $("planTotal").textContent = left ? `${p.minutes} min, ${left} to go` : `${p.minutes} min, all done`;
-    const tick = (key, done, min) => `<label class="tick"><input type="checkbox" data-done="${esc(key)}" data-min="${min}" ${done ? "checked" : ""}> Done</label>`;
+    const tick = (key, done) => {
+      if (done) return `<span class="tick ok">✓ Done</span>`;
+      const g = blockProgress(S, p, key, now);
+      return `<span class="tick" title="Ticks itself once the work is there: Focus timer, practice questions, blurts, logged sessions or flashcard reviews from today">${g.got} of ${g.need} ${g.unit}</span>`;
+    };
+    const timer = b => b.done ? "" : `<a class="btn ghost sm" href="#focus/${esc(encodeURIComponent(b.subject))}/${b.minutes}">Timer</a>`;
     const cards = p.cards.minutes ? `<div class="pcard cards ${p.cards.done ? "done" : ""}"><div class="ptop"><b>Flashcards</b><span class="pmin">${p.cards.minutes} min</span></div>
       <div class="pwhy good">${p.cards.due} due today</div><div class="pfocus">Warm up first: quick recall gets you going.</div>
-      <div class="pacts"><a class="btn sm" href="#review">Start</a>${tick("cards", p.cards.done, p.cards.minutes)}</div></div>` : "";
+      <div class="pacts"><a class="btn sm" href="#review">Start</a>${tick("cards", p.cards.done)}</div></div>` : "";
     $("lobPlan").innerHTML = cards + p.blocks.map(b => `<div class="pcard ${b.done ? "done" : ""}">
       <div class="ptop"><a class="pname" href="#practice/${esc(encodeURIComponent(b.subject))}">${esc(b.name)}</a>${b.need ? `<span class="need ${b.need}">${b.need === "required" ? "Required" : "Recommended"}</span>` : ""}<span class="pmin">${b.minutes} min</span></div>
       <div class="pwhy">${esc(b.reasons.join(", ") || "keeps it fresh")}</div>
       <div class="pfocus">${esc(b.focus)}</div>
-      <div class="pacts"><a class="btn sm" href="${esc(planLink(b).replace("study.html", ""))}">Start</a>${b.resource ? `<a class="btn ghost sm" href="${esc(b.resource.url)}" target="_blank">Open paper</a>` : ""}${tick(b.subject, b.done, b.minutes)}</div></div>`).join("")
+      <div class="pacts"><a class="btn sm" href="${esc(planLink(b).replace("study.html", ""))}">Start</a>${timer(b)}${b.resource ? `<a class="btn ghost sm" href="${esc(b.resource.url)}" target="_blank">Open paper</a>` : ""}${tick(b.subject, b.done)}</div></div>`).join("")
       || `<div class="calm">Nothing planned. Add your subjects in Settings.</div>`;
     $("lobPlan").insertAdjacentHTML("beforeend", p.boost ? `<div class="boostrow">${p.boost.on ? "30 extra minutes for tomorrow's tests" : "Tests tomorrow: want 30 more minutes for them?"} <a href="#" data-boost="${p.boost.on ? 0 : 1}">${p.boost.on ? "Undo" : "Add 30 min"}</a></div>` : "");
     $("lobPlan").querySelectorAll("[data-boost]").forEach(a => a.onclick = ev => {
@@ -164,13 +225,6 @@
       const day = localDateKey(Date.now());
       S.activity.boost = S.activity.boost || {};
       if (a.dataset.boost === "1") S.activity.boost[day] = true; else delete S.activity.boost[day];
-      save(); renderLobby();
-    });
-    $("lobPlan").querySelectorAll("[data-done]").forEach(cb => cb.onchange = () => {
-      const day = localDateKey(Date.now());
-      S.activity.studied = S.activity.studied || {};
-      const t = S.activity.studied[day] = S.activity.studied[day] || {};
-      if (cb.checked) t[cb.dataset.done] = +cb.dataset.min || 1; else delete t[cb.dataset.done];
       save(); renderLobby();
     });
   }
@@ -798,7 +852,7 @@
     if (!loaded.data) location.hash = location.hash || "#setup";
     setStatus(loaded.data ? "Saved on this Mac" : "New lobby. Import your v0 data in Setup.");
     try { CAL = await invoke("calendar_data"); } catch {}
-    route(); render();
+    route(); render(); Focus.draw();
     await autoSort();
     syncClassroom(false);
     setInterval(() => syncClassroom(false), 30 * 60000);

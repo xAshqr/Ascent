@@ -68,7 +68,7 @@ footer a { color: var(--muted); }
 .pblock .focus { font-size: 14px; color: var(--ink); }
 .pblock .acts { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .pblock .acts a { font-size: 13px; font-weight: 600; color: var(--accent); text-decoration: none; }
-.pblock .acts label { margin-left: auto; font-size: 13px; color: var(--muted); display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.pblock .acts > span { margin-left: auto; font-size: 13px; color: var(--muted); } .pblock .acts > span.ok { color: var(--good); }
 .pblock.done { opacity: .55; }
 .pblock.done b { text-decoration: line-through; }
 .plannote { font-size: 13px; color: var(--muted); margin-top: 8px; }
@@ -216,24 +216,30 @@ async function loadPlan() {
   } catch { document.getElementById("planSection").hidden = true; }
 }
 function drawPlan() {
-  const p = planDay(STUDY, CAL, Date.now());
+  const now = Date.now();
+  let p = planDay(STUDY, CAL, now);
+  // blocks tick themselves once today's work covers them (study-logic.js, "proof")
+  if (earnedTicks(STUDY, p, now).length) { saveEarnedTicks(p, now); return; }
   const sec = document.getElementById("planSection"); sec.hidden = false;
   // the gate keeps games closed until this plan is done
-  invoke("gate_plan", { day: localDateKey(Date.now()), items: gatePlanItems(p) }).then(drawGateLink).catch(() => {});
+  invoke("gate_plan", { day: localDateKey(now), items: gatePlanItems(p) }).then(drawGateLink).catch(() => {});
   const left = (p.cards.done ? 0 : p.cards.minutes) + p.blocks.filter(b => !b.done).reduce((n, b) => n + b.minutes, 0);
   document.getElementById("planTotal").textContent = left ? `${p.minutes} minutes, ${left} to go` : `${p.minutes} minutes, all done`;
-  const tick = (key, done) => `<label><input type="checkbox" data-done="${esc(key)}" ${done ? "checked" : ""}> Done</label>`;
+  const tick = (key, done) => {
+    if (done) return `<span class="ok">✓ Done</span>`;
+    const g = blockProgress(STUDY, p, key, now);
+    return `<span title="Ticks itself once the work is there: Focus timer, practice questions, blurts, logged sessions or flashcard reviews from today">${g.got} of ${g.need} ${g.unit}</span>`;
+  };
   const cards = p.cards.minutes ? `<div class="pblock cards ${p.cards.done ? "done" : ""}"><div class="top"><b>Flashcards</b><span class="min">${p.cards.minutes} min</span></div>
     <div class="why" style="color:var(--good)">${p.cards.due} due today</div><div class="focus">Warm up first: quick recall gets you going.</div>
     <div class="acts"><a href="study.html#review">Start review</a>${tick("cards", p.cards.done)}</div></div>` : "";
+  const boost = p.boost ? `<div class="boostrow">${p.boost.on ? "30 extra minutes for tomorrow's tests" : "Tests tomorrow: want 30 more minutes for them?"} <a href="#" data-boost="${p.boost.on ? 0 : 1}">${p.boost.on ? "Undo" : "Add 30 min"}</a></div>` : "";
   document.getElementById("plan").innerHTML = cards + p.blocks.map(b => `<div class="pblock ${b.done ? "done" : ""}">
     <div class="top"><b><a href="study.html#practice/${esc(encodeURIComponent(b.subject))}" style="color:inherit;text-decoration:none">${esc(b.name)}</a></b>${b.need ? `<span class="need ${b.need}">${b.need === "required" ? "Required" : "Recommended"}</span>` : ""}<span class="min">${b.minutes} min</span></div>
     <div class="why">${esc(b.reasons.join(", ") || "keeps it fresh")}</div>
     <div class="focus">${esc(b.focus)}</div>
-    <div class="acts"><a href="${esc(planLink(b))}">Start</a>${b.resource ? `<a href="${esc(b.resource.url)}">Open paper</a>` : ""}${tick(b.subject, b.done)}</div></div>`).join("") +
-    p.boost ? `<div class="boostrow">${p.boost.on ? "30 extra minutes for tomorrow's tests" : "Tests tomorrow: want 30 more minutes for them?"} <a href="#" data-boost="${p.boost.on ? 0 : 1}">${p.boost.on ? "Undo" : "Add 30 min"}</a></div>` : "";
+    <div class="acts"><a href="${esc(planLink(b))}">Start</a>${b.done ? "" : `<a href="study.html#focus/${esc(encodeURIComponent(b.subject))}/${b.minutes}">Timer</a>`}${b.resource ? `<a href="${esc(b.resource.url)}">Open paper</a>` : ""}${tick(b.subject, b.done)}</div></div>`).join("") + boost;
   document.querySelectorAll("[data-boost]").forEach(a => a.onclick = ev => { ev.preventDefault(); setBoost(a.dataset.boost === "1"); });
-  document.querySelectorAll("[data-done]").forEach(cb => cb.onchange = () => markStudied(cb.dataset.done, cb.checked, cb.dataset.done === "cards" ? p.cards.minutes : (p.blocks.find(b => b.subject === cb.dataset.done) || {}).minutes));
 }
 function drawGateLink(g) {
   const a = document.getElementById("gateLink");
@@ -252,16 +258,13 @@ async function setBoost(on) {
   window.__TAURI__.event.emit("study_changed").catch(() => {});
   await loadPlan();
 }
-async function markStudied(key, on, minutes) {
+async function saveEarnedTicks(p, now) {
   // re-read first so nothing the Study lobby saved in the meantime is lost
   const fresh = (await invoke("study_load")).data || STUDY.raw;
-  const day = localDateKey(Date.now());
-  fresh.activity = fresh.activity || { reviews: {} };
-  fresh.activity.studied = fresh.activity.studied || {};
-  const today = fresh.activity.studied[day] = fresh.activity.studied[day] || {};
-  if (on) today[key] = minutes || 1; else delete today[key];
-  await invoke("study_save", { data: fresh });
-  window.__TAURI__.event.emit("study_changed").catch(() => {});
+  if (applyEarnedTicks(fresh, p, now)) {
+    await invoke("study_save", { data: fresh });
+    window.__TAURI__.event.emit("study_changed").catch(() => {});
+  }
   await loadPlan();
 }
 loadPlan();

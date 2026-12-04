@@ -445,3 +445,9 @@ aside.side .status { overflow-wrap: anywhere; display: -webkit-box; -webkit-line
 /* the optional 30 extra minutes on a heavy test day */
 .boostrow { grid-column: 1 / -1; font-size: 13px; color: var(--scree); padding: 2px 4px; }
 .boostrow a { color: var(--accent); font-weight: 600; margin-left: 6px; }
+
+/* Focus timer bar */
+.focusbar { position: fixed; right: 18px; bottom: 18px; z-index: 20; display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--paper); border-radius: 12px; box-shadow: 0 0 0 1px var(--line), 0 8px 24px rgba(0,0,0,.35); font-size: 14px; }
+.focusbar select { width: auto; }
+.focusbar .fclock { font-variant-numeric: tabular-nums; font-size: 20px; font-weight: 600; min-width: 64px; text-align: center; }
+.tick.ok { color: var(--good, #3fb950); }

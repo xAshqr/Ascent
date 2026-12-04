@@ -6,7 +6,7 @@ A web app for quick revision on the go, not a browser. Five tabs:
 - **Review**: your flashcards with the same FSRS scheduler as the Mac, undo, and "this card is wrong".
 - **Practice**: the question bank one question at a time: answer, tick the marks you earned, next.
 - **Blurt**: pick a topic, write everything you remember one idea per line against the clock, then check it against the key points and turn what you missed into flashcards.
-- **Focus**: a study timer; the minutes count toward today's goal and tick that subject off the plan.
+- **Focus**: a study timer; the minutes count as proof for today's plan (a block ticks itself at two thirds of its minutes).
 
 Everything is the same data as the Mac, through sync (`supabase/README.md`). The phone keeps a full copy, so it works offline.
 

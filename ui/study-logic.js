@@ -358,3 +358,60 @@ function eventLink(e, feed) {
   return "";
 }
 if (typeof module !== "undefined") Object.assign(module.exports, { eventLink });
+
+// ---------- proof: a plan block ticks itself off once the work is there ----------
+// Ticking "Done" by hand was a five-second way past the gate. Now each block counts real work
+// done today, and ticks itself once there's at least two thirds of its minutes:
+//   - Focus timer minutes for that subject (activity.focus)
+//   - logged sessions and mock exams: their minutes (30 if none were given)
+//   - practice questions: 4 minutes each (mock questions are already in the mock's session)
+//   - blurts and Feynman explanations: 10 minutes each
+//   - flashcard reviews of that subject's cards: 25 seconds each
+// Flashcards tick once 20 cards were reviewed today, or nothing is left to review.
+const PROOF = { share: 2 / 3, question: 4, blurt: 10, review: 25 / 60, session: 30, cards: 20 };
+function proofNeed(minutes) { return Math.max(5, Math.ceil(minutes * PROOF.share)); }
+function workToday(S, now) {
+  const from = dayStartLocal(now), to = from + DAY, isToday = at => at >= from && at < to;
+  const mins = {}, add = (sub, m) => { if (sub) mins[sub] = (mins[sub] || 0) + m; };
+  for (const f of S.activity?.focus || []) if (isToday(f.at)) add(f.subject, Number(f.minutes) || 0);
+  for (const s of S.sessions || []) if (isToday(s.at)) add(s.subject, Number(s.minutes) || PROOF.session);
+  for (const a of S.practice?.attempts || []) if (!a.mock && isToday(a.at)) add(attemptSubject(S, a), PROOF.question);
+  for (const b of [...(S.practice?.blurts || []), ...(S.practice?.feynman || [])]) if (isToday(b.at)) add(b.subject, PROOF.blurt);
+  const cardSub = {}; for (const c of S.cards || []) cardSub[c.id] = c.subject;
+  let reviews = 0;
+  for (const l of S.revlog || []) if (isToday(l.at)) { reviews++; add(cardSub[l.c], PROOF.review); }
+  for (const k of Object.keys(mins)) mins[k] = Math.round(mins[k]);
+  return { mins, reviews };
+}
+/** Keys of today's plan (and any other subject with a block's worth of work) that have earned
+ *  their tick and don't have it yet. plan: planDay's result. */
+function earnedTicks(S, plan, now) {
+  const done = S.activity?.studied?.[localDateKey(now)] || {}, w = workToday(S, now), out = [];
+  const cardsPlanned = plan.cards.minutes > 0 || w.reviews > 0;
+  if (!done.cards && cardsPlanned && (w.reviews >= PROOF.cards || (w.reviews > 0 && plan.cards.due === 0))) out.push({ key: "cards", minutes: plan.cards.minutes || 10 });
+  const each = plan.blocks.length ? Math.min(...plan.blocks.map(b => b.minutes)) : 30;
+  const goal = Object.fromEntries(plan.blocks.map(b => [b.subject, b.minutes]));
+  for (const [sub, m] of Object.entries(w.mins)) {
+    if (done[sub]) continue;
+    if (m >= proofNeed(goal[sub] ?? each)) out.push({ key: sub, minutes: m });
+  }
+  return out;
+}
+/** Progress for drawing a block: { got, need } in minutes; for "cards", reviews out of 20. */
+function blockProgress(S, plan, key, now) {
+  const w = workToday(S, now);
+  if (key === "cards") return { got: w.reviews, need: plan.cards.due === 0 && w.reviews > 0 ? w.reviews : PROOF.cards, unit: "cards" };
+  const b = plan.blocks.find(x => x.subject === key);
+  return { got: w.mins[key] || 0, need: proofNeed(b ? b.minutes : 30), unit: "min" };
+}
+/** Writes earned ticks into the study data (doc.activity.studied[today]); true if any were added. */
+function applyEarnedTicks(doc, plan, now) {
+  const add = earnedTicks(doc, plan, now);
+  if (!add.length) return false;
+  doc.activity = doc.activity || { reviews: {} };
+  doc.activity.studied = doc.activity.studied || {};
+  const t = doc.activity.studied[localDateKey(now)] = doc.activity.studied[localDateKey(now)] || {};
+  for (const a of add) t[a.key] = a.minutes;
+  return true;
+}
+if (typeof module !== "undefined") Object.assign(module.exports, { workToday, earnedTicks, blockProgress, applyEarnedTicks, proofNeed, PROOF });

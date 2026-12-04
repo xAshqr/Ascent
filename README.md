@@ -31,7 +31,7 @@ Games stay closed until today's plan is done. While any block of today's plan (o
 - Roblox, the player and roblox.com (Studio isn't blocked)
 - Other browsers: Edge, Chrome, Firefox, Opera, Brave, Vivaldi
 
-Steam, Wallpaper Engine and Spotifast aren't touched. Tick off each plan block as you finish it; studying a different subject than planned counts too, but planned flashcards have to be done. The first plan shown each day is the one that counts, so it can't be swapped for an easier one.
+Steam, Wallpaper Engine and Spotifast aren't touched. Plan blocks tick themselves from the work you actually did today, not a checkbox: Focus timer minutes, practice questions (4 min each), blurts and Feynman explanations (10 min each), logged sessions and flashcard reviews, adding up to two thirds of the block's time. Studying a different subject than planned counts too, but planned flashcards have to be done (20 reviews, or nothing left to review). For work away from Ascent (a past paper on paper, reading), run the Focus timer: the **Timer** button on each block. The first plan shown each day is the one that counts, so it can't be swapped for an easier one.
 
 - **Rules** are on the Gate page (`gate.html`; the lock link next to Today's plan). Blocking more or removing a free day applies at once. Blocking less, adding a free day (three at most; Thursday and the weekend to start with) or turning the gate off waits 24 hours.
 - **Locks from 15:00** each day (change it on the Gate page). Before then everything's open, so school mornings and a game that runs past midnight aren't touched. An earlier time applies at once; a later one waits 24 hours.
