@@ -4,6 +4,17 @@ use super::*;
 
 // ---------- tabs ----------
 
+/// Runs `f` on the window's thread after whatever is running now has returned. Plain
+/// run_on_main_thread runs it immediately when called on that thread, and inside a WebView2
+/// callback (new-window requests, shortcuts, navigation) creating a webview then deadlocks
+/// on Windows.
+pub(crate) fn later(app: &AppHandle, f: impl FnOnce() + Send + 'static) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = app.run_on_main_thread(f);
+    });
+}
+
 pub(crate) fn handle_new_window_from(
     app: &AppHandle,
     url: Url,
@@ -14,7 +25,7 @@ pub(crate) fn handle_new_window_from(
         return handle_new_window(app, url, workspace);
     }
     let h = app.clone();
-    let _ = app.run_on_main_thread(move || {
+    later(app, move || {
         let _ = open_tab_with(&h, WebviewUrl::External(url), workspace, true);
     });
     NewWindowResponse::Deny
@@ -32,7 +43,7 @@ pub(crate) fn handle_new_window(
         return NewWindowResponse::Allow;
     }
     let h = app.clone();
-    let _ = app.run_on_main_thread(move || {
+    later(app, move || {
         let _ = open_tab_in(&h, WebviewUrl::External(url), workspace);
     });
     NewWindowResponse::Deny
@@ -102,7 +113,7 @@ pub(crate) fn open_tab_with(
                 Some(page) => {
                     println!("[protection] blocked {url}");
                     let h = nav_app.clone();
-                    let _ = nav_app.run_on_main_thread(move || {
+                    later(&nav_app, move || {
                         if let Some(wv) = h.get_webview(&label(id)) {
                             let _ = wv.navigate(page);
                         }

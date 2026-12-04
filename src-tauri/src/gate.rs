@@ -483,7 +483,7 @@ pub(crate) fn in_background(cmd: &[String]) -> bool {
 /// Brings Ascent to the front on the gate page (when you try to quit while locked).
 pub(crate) fn show_gate(app: &AppHandle, message: Option<String>) {
     let app2 = app.clone();
-    let _ = app.run_on_main_thread(move || {
+    later(app, move || {
         if let Some(win) = app2.get_window("main") {
             let _ = win.unminimize();
             let _ = win.show();

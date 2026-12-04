@@ -124,14 +124,9 @@ pub(crate) fn hook(app: &AppHandle, wv: &tauri::Webview) {
             if status.WasKeyDown.as_bool() && !id.ends_with("_tab") {
                 return Ok(());
             }
-            // Queue the action from another thread so it runs after this WebView2 callback has
-            // returned. Called from here, run_on_main_thread runs it immediately, inside the
-            // callback, and creating a webview there (Ctrl+T) deadlocks WebView2.
+            // after this WebView2 callback returns: making a tab inside it (Ctrl+T) deadlocks
             let app2 = app.clone();
-            std::thread::spawn(move || {
-                let app3 = app2.clone();
-                let _ = app2.run_on_main_thread(move || menu::run_action(&app3, &id));
-            });
+            later(&app, move || menu::run_action(&app2, &id));
             Ok(())
         }));
         let mut token = 0i64;
