@@ -214,7 +214,7 @@ function planDay(S, cal, now, opts = {}) {
     }
     const last = lastStudied(S, sub, dayStartLocal(now)), gap = last ? Math.floor((now - last) / DAY) : null;
     if (gap === null) { score += 35; reasons.push("not studied yet"); }
-    else { score += Math.min(10, gap) * 4; if (gap >= 3) reasons.push(`not studied for ${gap} days`); }
+    else { score += Math.min(21, gap) * 4; if (gap >= 3) reasons.push(`not studied for ${gap} days`); } // keeps counting for 3 weeks
     if (r.placement) { score += 12; }
     else { score += (7 - r.grade) * 5; if (r.grade <= 4) reasons.push(`your lowest peaks (${r.grade})`); }
     const stale = Object.keys(ts).filter(k => ts[k].state === "stale");
@@ -229,7 +229,18 @@ function planDay(S, cal, now, opts = {}) {
   }).sort((a, b) => b.score - a.score);
 
   const cardMin = due.length ? Math.min(20, Math.max(10, Math.ceil(due.length * 0.5 / 5) * 5)) : 0;
-  const picks = scored.slice(0, Math.max(1, count));
+  // Tests take at most all but one slot, so the other subjects keep moving on test weeks; the
+  // most urgent test gets the slot, the others take turns as their dates come closer. Only right
+  // before a test (summative within 2 days, any test today or tomorrow) may tests fill every slot.
+  const n = Math.max(1, count), maxTests = n >= 2 ? n - 1 : n;
+  const crunch = p => p.test && (p.test.days <= 1 || (p.test.kind === "summative" && p.test.days <= 2));
+  const picks = [], held = [];
+  for (const p of scored) {
+    if (picks.length >= n) break;
+    if (p.test && !crunch(p) && picks.filter(x => x.test).length >= maxTests) { held.push(p); continue; }
+    picks.push(p);
+  }
+  for (const p of held) if (picks.length < n) picks.push(p); // nothing else to study
   const each = Math.max(15, Math.round((minutes - cardMin) / picks.length / 5) * 5);
   const blocks = picks.map(p => {
     const paper = S.resources.find(x => x.subject === p.sub.id && x.kind === "paper" && !(x.attempts || []).length);

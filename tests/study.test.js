@@ -132,6 +132,34 @@ test("plan: a summative test is required and beats a formative one sooner", () =
   assert.ok(fr && fr.need === "recommended", JSON.stringify(p.blocks.map(b => [b.subject, b.need])));
 });
 
+test("plan: two tests next week still leave a slot for another subject", () => {
+  const S = planState({ sessions: ["math", "physics", "french"].flatMap(s => [ses(s, 70, 1), ses(s, 70, 2)]) });
+  const cal = { events: [
+    { uid: "m", title: "Math AI: Summative test calculus", utc_ms: NOW + 5 * DAY },
+    { uid: "p", title: "Physics HL: Unit test kinematics", utc_ms: NOW + 4 * DAY }] };
+  const p = L.planDay(S, cal, NOW);
+  assert.deepStrictEqual(p.blocks.map(b => b.subject), ["physics", "french"]);
+  // a few days later physics is done; math takes the test slot
+  const later = L.planDay(S, { events: [cal.events[0]] }, NOW + 2 * DAY);
+  assert.ok(later.blocks.some(b => b.subject === "math"));
+  assert.ok(later.blocks.some(b => b.subject !== "math"));
+});
+
+test("plan: right before two tests, both get a slot", () => {
+  const S = planState({ sessions: ["math", "physics", "french"].flatMap(s => [ses(s, 70, 1), ses(s, 70, 2)]) });
+  const cal = { events: [
+    { uid: "m", title: "Math AI: Summative test calculus", utc_ms: NOW + 2 * DAY },
+    { uid: "p", title: "Physics HL: Unit test kinematics", utc_ms: NOW + 4 * DAY }] };
+  assert.deepStrictEqual(L.planDay(S, cal, NOW).blocks.map(b => b.subject).sort(), ["french", "math"]);
+  const tomorrowBoth = { events: [cal.events[0], { ...cal.events[1], utc_ms: NOW + 1 * DAY }] };
+  assert.deepStrictEqual(L.planDay(S, tomorrowBoth, NOW).blocks.map(b => b.subject).sort(), ["math", "physics"]);
+});
+
+test("plan: a subject left for weeks catches up with one studied last week", () => {
+  const S = planState({ sessions: [ses("math", 70, 6), ses("physics", 70, 6), ses("french", 70, 16)] });
+  assert.strictEqual(L.planDay(S, { events: [] }, NOW, { subjects: 1 }).blocks[0].subject, "french");
+});
+
 test("in Math, quizzes are summative; elsewhere formative", () => {
   assert.strictEqual(L.testKind({ title: "Calculus quiz" }, "math"), "summative");
   assert.strictEqual(L.testKind({ title: "Vocab quiz" }, "french"), "formative");
