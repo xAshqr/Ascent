@@ -204,7 +204,7 @@ mod tests {
             ("https://dropbox.com/home", NOW - 60 * D),
             ("https://www.youtube.com/watch?v=1", NOW),
             ("https://www.youtube.com/watch?v=2", NOW),
-            ("https://ecolint.managebac.com/student", NOW - D),
+            ("https://school.managebac.com/student", NOW - D),
         ]
     }
 
@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn contains_matches_are_not_inline() {
         let s = suggest(&hist(), &[], "managebac", NOW, 8);
-        assert_eq!(s[0].display, "ecolint.managebac.com");
+        assert_eq!(s[0].display, "school.managebac.com");
         assert!(!s[0].inline);
     }
 

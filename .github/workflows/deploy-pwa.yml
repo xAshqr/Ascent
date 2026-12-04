@@ -1,5 +1,8 @@
-# Publishes the iPhone web app (pwa/ plus the shared logic from ui/) to GitHub Pages.
-# Once: repository Settings → Pages → Build and deployment → Source: "GitHub Actions".
+# Publishes the iPhone web app (pwa/ plus the shared logic from ui/).
+#
+# With the APP_REPO_TOKEN secret set (see pwa/README.md, "Keeping the code private"), the built
+# app is pushed to the public repo xAshqr/ascent-app and served from its GitHub Pages, so this
+# repo can stay private. Without it, the app is served from this repo's own Pages, as before.
 name: deploy-pwa
 on:
   push:
@@ -17,18 +20,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build:
+    runs-on: ubuntu-24.04
+    outputs:
+      public_repo: ${{ steps.where.outputs.public_repo }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the app together
+        run: sh pwa/build.sh
+      - id: where
+        env:
+          TOKEN: ${{ secrets.APP_REPO_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then echo "public_repo=yes" >> "$GITHUB_OUTPUT"; else echo "public_repo=no" >> "$GITHUB_OUTPUT"; fi
+      - name: Push the built app to xAshqr/ascent-app
+        if: steps.where.outputs.public_repo == 'yes'
+        env:
+          TOKEN: ${{ secrets.APP_REPO_TOKEN }}
+        run: |
+          touch _site/.nojekyll
+          cd _site
+          git init -q -b main
+          git config user.name "ascent-bot"
+          git config user.email "ascent-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "App built from ${GITHUB_SHA::7}"
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/xAshqr/ascent-app.git" main
+      - uses: actions/configure-pages@v5
+        if: steps.where.outputs.public_repo == 'no'
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.where.outputs.public_repo == 'no'
+        with:
+          path: _site
+
   deploy:
+    needs: build
+    if: needs.build.outputs.public_repo == 'no'
     runs-on: ubuntu-24.04
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Put the app together
-        run: sh pwa/build.sh
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: _site
       - id: deploy
         uses: actions/deploy-pages@v4

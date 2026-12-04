@@ -1,6 +1,6 @@
 # Builds the Windows installer on every push (so Windows-only code gets compiled), and for main
 # puts it on the "windows" release:
-# https://github.com/xAshqr/Ascent/releases/tag/windows
+# https://github.com/xAshqr/ascent-app/releases/tag/windows (or this repo's, before the move)
 # Download Ascent_x.y.z_x64-setup.exe there on the PC and run it (installs for your user, no admin).
 name: windows
 on:
@@ -39,12 +39,17 @@ jobs:
         if: github.ref == 'refs/heads/main'
         shell: bash
         env:
-          GH_TOKEN: ${{ github.token }}
+          # With APP_REPO_TOKEN set, the installer goes to the public repo xAshqr/ascent-app, so it
+          # can be downloaded on the PC without signing in to GitHub while this repo is private.
+          APP_TOKEN: ${{ secrets.APP_REPO_TOKEN }}
+          OWN_TOKEN: ${{ github.token }}
         run: |
+          if [ -n "$APP_TOKEN" ]; then export GH_TOKEN="$APP_TOKEN" REPO="xAshqr/ascent-app"; else export GH_TOKEN="$OWN_TOKEN" REPO="$GITHUB_REPOSITORY"; fi
           notes="Latest Windows installer, built from ${GITHUB_SHA::7}: $(git log -1 --format=%s)"
-          if gh release view windows >/dev/null 2>&1; then
-            gh release edit windows --notes "$notes"
+          if gh release view windows -R "$REPO" >/dev/null 2>&1; then
+            gh release edit windows -R "$REPO" --notes "$notes"
           else
-            gh release create windows --title "Ascent for Windows" --notes "$notes" --target "$GITHUB_SHA"
+            target=""; [ "$REPO" = "$GITHUB_REPOSITORY" ] && target="--target $GITHUB_SHA"
+            gh release create windows -R "$REPO" --title "Ascent for Windows" --notes "$notes" $target
           fi
-          gh release upload windows src-tauri/target/release/bundle/nsis/*.exe --clobber
+          gh release upload windows -R "$REPO" src-tauri/target/release/bundle/nsis/*.exe --clobber

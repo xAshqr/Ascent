@@ -127,7 +127,7 @@ mod tests {
     fn school_pages_and_titles() {
         assert!(is_school_page("https://classroom.google.com/c/NjQ1"));
         assert!(is_school_page(
-            "https://ecolint.managebac.com/student/classes/1/files"
+            "https://school.managebac.com/student/classes/1/files"
         ));
         assert!(!is_school_page("https://www.google.com/"));
         assert_eq!(

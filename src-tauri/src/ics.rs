@@ -181,7 +181,7 @@ pub fn parse(text: &str) -> Vec<Item> {
 mod tests {
     use super::*;
 
-    const FEED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:mb-1\r\nSUMMARY:Physics IA draft\\, part 1\r\nDTSTART;TZID=Europe/Zurich:20261120T080000\r\nURL:https://ecolint.managebac.com/student/tasks/1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:gc-2\r\nSUMMARY:French vocab q\r\n uiz\r\nDTSTART;VALUE=DATE:20261119\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Lang Lit essay\r\nDTSTART:20261121T225900Z\r\nDESCRIPTION:Line one\\nLine two\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:t-1\r\nSUMMARY:Kognity task\r\nSTATUS:COMPLETED\r\nDTSTART:20261101T090000Z\r\nDUE:20261123T170000Z\r\nEND:VTODO\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:No date\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    const FEED: &str = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:mb-1\r\nSUMMARY:Physics IA draft\\, part 1\r\nDTSTART;TZID=Europe/Zurich:20261120T080000\r\nURL:https://school.managebac.com/student/tasks/1\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nUID:gc-2\r\nSUMMARY:French vocab q\r\n uiz\r\nDTSTART;VALUE=DATE:20261119\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\nSUMMARY:Lang Lit essay\r\nDTSTART:20261121T225900Z\r\nDESCRIPTION:Line one\\nLine two\r\nEND:VEVENT\r\nBEGIN:VTODO\r\nUID:t-1\r\nSUMMARY:Kognity task\r\nSTATUS:COMPLETED\r\nDTSTART:20261101T090000Z\r\nDUE:20261123T170000Z\r\nEND:VTODO\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:No date\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
 
     #[test]
     fn reads_events_todos_and_folding() {

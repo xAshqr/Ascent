@@ -17,7 +17,7 @@ Builds Ascent.app and copies it to Applications. Run this again after each updat
 
 ## Install on Windows
 
-Every push to `main` builds a Windows installer (`.github/workflows/windows.yml`) and puts it on the [windows release](https://github.com/xAshqr/Ascent/releases/tag/windows). On the PC, download `Ascent_0.1.0_x64-setup.exe` there and run it. It installs for your user, no admin needed. For a newer version, download and run the installer again (the Update button is Mac-only for now).
+Every push to `main` builds a Windows installer (`.github/workflows/windows.yml`) and puts it on the windows release of [ascent-app](https://github.com/xAshqr/ascent-app/releases/tag/windows) once the code is private (`pwa/README.md`, "Keeping the code private"), or of this repo before that. On the PC, download `Ascent_0.1.0_x64-setup.exe` there and run it. It installs for your user, no admin needed. For a newer version, download and run the installer again (the Update button is Mac-only for now).
 
 To bring your Study lobby across, turn on sync on both devices (Study lobby → Setup → Sync across devices). Plan blocks ticked off on the Mac then count for the gate on the PC too.
 

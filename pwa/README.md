@@ -22,6 +22,18 @@ The phone can't download ManageBac or Classroom calendars itself. Once sync is s
 
 Updates arrive by themselves: the app fetches its newest version whenever it's opened online.
 
+## Keeping the code private
+
+GitHub Pages only serves public repos on a free account, so the app is published from a separate public repo, `ascent-app`, that holds nothing but the built app (no history, no tests, no data). The main `Ascent` repo can then be private.
+
+1. On GitHub, create a new **public** repository named `ascent-app`, with no README.
+2. Make a token that can only write to it: **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**. Repository access: **Only select repositories → ascent-app**. Permissions: **Contents: Read and write**. Copy the token.
+3. In the **Ascent** repo: **Settings → Secrets and variables → Actions → New repository secret**, name `APP_REPO_TOKEN`, paste the token.
+4. **Actions → deploy-pwa → Run workflow.** When it's green, open `ascent-app` → **Settings → Pages → Source: Deploy from a branch → main / (root)**.
+5. The app is now at `https://xashqr.github.io/ascent-app/`. On the iPhone, delete the old Home Screen icon, open the new address in Safari, **Add to Home Screen** and sign in again. Your data comes back through sync.
+6. Push anything (or run the **windows** workflow) so the Windows installer lands on `ascent-app`'s releases too.
+7. Then make **Ascent** private: **Settings → General → Danger Zone → Change visibility → Private**. Sync isn't affected (it talks to Supabase, not GitHub). The Mac's Update button runs `git pull`, so the Mac needs to stay signed in to GitHub; if Update ever fails with an authentication error, run `git pull` once in Terminal and sign in.
+
 ## Trying it on the Mac
 
 ```

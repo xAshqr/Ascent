@@ -257,8 +257,8 @@ mod tests {
     #[test]
     fn builds_the_export_link() {
         assert_eq!(
-            export_url("https://docs.google.com/spreadsheets/d/1djjrlNeN_RFThF5Nd80B5s8Dy0JZysN5_F4oO3u6bQE/edit?usp=sharing").as_deref(),
-            Some("https://docs.google.com/spreadsheets/d/1djjrlNeN_RFThF5Nd80B5s8Dy0JZysN5_F4oO3u6bQE/export?format=csv")
+            export_url("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdef/edit?usp=sharing").as_deref(),
+            Some("https://docs.google.com/spreadsheets/d/1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcdef/export?format=csv")
         );
         assert!(export_url(
             "https://docs.google.com/spreadsheets/d/abcdefghijklmnopqrstuvwxyz/edit#gid=42"

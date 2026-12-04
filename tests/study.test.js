@@ -169,9 +169,9 @@ test("in Math, quizzes are summative; elsewhere formative", () => {
 });
 
 test("calendar items open their task", () => {
-  assert.strictEqual(L.eventLink({ url: "https://ecolint.managebac.com/student/tasks/1" }, {}), "https://ecolint.managebac.com/student/tasks/1");
+  assert.strictEqual(L.eventLink({ url: "https://school.managebac.com/student/tasks/1" }, {}), "https://school.managebac.com/student/tasks/1");
   assert.strictEqual(L.eventLink({ description: "See https://classroom.google.com/c/x/a/y/details for info" }, {}), "https://classroom.google.com/c/x/a/y/details");
-  assert.strictEqual(L.eventLink({}, { url: "webcal://ecolint.managebac.com/student/events/feed.ics?t=1" }), "https://ecolint.managebac.com/student");
+  assert.strictEqual(L.eventLink({}, { url: "webcal://school.managebac.com/student/events/feed.ics?t=1" }), "https://school.managebac.com/student");
   assert.strictEqual(L.eventLink({}, { url: "https://script.google.com/macros/s/x/exec?token=y" }), "https://classroom.google.com/a/not-turned-in/all");
 });
 
