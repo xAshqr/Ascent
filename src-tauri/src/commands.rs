@@ -9,8 +9,10 @@ pub fn get_state(app: AppHandle) -> Snapshot {
     snapshot(&app)
 }
 
+// Commands that can create a webview are async: on Windows, creating one inside a synchronous
+// command deadlocks the window (WebView2 waits for the thread the command is blocking).
 #[tauri::command]
-pub fn new_tab(app: AppHandle, url: Option<String>) -> Result<(), String> {
+pub async fn new_tab(app: AppHandle, url: Option<String>) -> Result<(), String> {
     let blank = url.as_deref().and_then(to_url).is_none();
     let target = match url.as_deref().and_then(to_url) {
         Some(u) => WebviewUrl::External(u),
@@ -29,12 +31,12 @@ pub fn activate_tab(app: AppHandle, id: u32) {
 }
 
 #[tauri::command]
-pub fn close_tab(app: AppHandle, id: u32) {
+pub async fn close_tab(app: AppHandle, id: u32) {
     close(&app, id);
 }
 
 #[tauri::command]
-pub fn navigate(app: AppHandle, input: String) -> Result<(), String> {
+pub async fn navigate(app: AppHandle, input: String) -> Result<(), String> {
     let url = to_url(&input).ok_or("Nothing to open")?;
     match active_webview(&app) {
         Some(wv) => {
@@ -152,7 +154,7 @@ pub fn clear_downloads(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn show_downloads(app: AppHandle) {
+pub async fn show_downloads(app: AppHandle) {
     open_app_page(&app, "downloads.html");
 }
 
@@ -214,7 +216,7 @@ pub fn allow_site(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn sidebar(app: AppHandle, action: String, url: Option<String>) -> Result<(), String> {
+pub async fn sidebar(app: AppHandle, action: String, url: Option<String>) -> Result<(), String> {
     match action.as_str() {
         "open" => panel_click(&app, url.as_deref().unwrap_or(PANEL_URL)),
         "tab" => {
@@ -242,7 +244,7 @@ pub fn space_menu(app: AppHandle, parent: String, x: f64, y: f64) -> Result<(), 
 
 /// Spaces inside Study/Life: switch, create, rename, delete.
 #[tauri::command]
-pub fn space(
+pub async fn space(
     app: AppHandle,
     action: String,
     id: Option<String>,
@@ -333,7 +335,7 @@ pub fn tab_drag(
 
 /// Toolbar and sidebar actions: workspaces, split, panel, vertical tabs.
 #[tauri::command]
-pub fn ui_action(app: AppHandle, action: String) {
+pub async fn ui_action(app: AppHandle, action: String) {
     match action.as_str() {
         "study" | "life" => switch_workspace(&app, &action),
         "split" => toggle_split(&app),
