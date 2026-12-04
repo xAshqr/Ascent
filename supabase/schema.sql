@@ -28,7 +28,15 @@ create policy "own rows" on public.items for all
 grant select, insert, update, delete on public.items to authenticated;
 grant usage on sequence public.items_seq to authenticated;
 
+-- The server's clock in ms. Devices set their edit times by it, so a device whose clock is wrong
+-- doesn't win (or lose) every conflict.
+create or replace function public.server_now() returns bigint
+language sql stable as $$ select (extract(epoch from clock_timestamp()) * 1000)::bigint $$;
+grant execute on function public.server_now() to authenticated;
+
 -- Push a batch of changed rows. A row is only replaced by a newer edit (higher mtime).
+-- An edit time more than a minute in the future (a device clock running fast) is pulled back to
+-- now, so it can't keep winning conflicts it shouldn't.
 create or replace function public.push_items(rows jsonb) returns integer
 language plpgsql security invoker set search_path = public as $$
 declare n integer;
@@ -37,7 +45,8 @@ begin
   insert into items as t (user_id, coll, id, data, ord, mtime, deleted, device, seq)
   select auth.uid(), r->>'coll', r->>'id',
          case when coalesce((r->>'deleted')::boolean, false) then null else r->'data' end,
-         coalesce((r->>'ord')::float8, 0), (r->>'mtime')::bigint,
+         coalesce((r->>'ord')::float8, 0),
+         least((r->>'mtime')::bigint, (extract(epoch from clock_timestamp()) * 1000)::bigint + 60000),
          coalesce((r->>'deleted')::boolean, false), r->>'device', nextval('items_seq')
   from jsonb_array_elements(rows) r
   on conflict (user_id, coll, id) do update

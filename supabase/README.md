@@ -31,3 +31,7 @@ The free plan has no automatic backups. Each device's copy is a backup, and **Se
 ## How it works
 
 `ui/sync-logic.js` splits the study data into small records (one per card, session, resource, review, setting...). Each device sends the records it changed and fetches the ones other devices changed. If the same record changed on two devices, the later edit wins; different records never overwrite each other. On a device's first sync, the server's copy wins wherever the two differ. `tests/sync.test.js` checks all of this against a pretend server.
+
+## Updating the schema
+
+`schema.sql` is safe to run again: it only adds what's missing and replaces the functions. Run it again after an update that changes it (December 2026: `server_now`, so devices with a wrong clock don't win or lose every conflict). Until you do, sync keeps working as before.

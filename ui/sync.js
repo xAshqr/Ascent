@@ -101,6 +101,15 @@ const AscentCloud = (() => {
         if (r.status !== 200) throw problem(r);
         return parse(r.text) || [];
       },
+      // How far this device's clock is from the server's, in ms (0 if the project doesn't have
+      // server_now yet: run supabase/schema.sql again to add it).
+      async clockOffset() {
+        const t0 = Date.now();
+        const r = await http("POST", `${st.url}/rest/v1/rpc/server_now`, h, "{}");
+        const t1 = Date.now(), server = Number(parse(r.text));
+        if (r.status !== 200 || !Number.isFinite(server)) return 0;
+        return Math.round(server - (t0 + t1) / 2);
+      },
       async push(rows) {
         const r = await http("POST", `${st.url}/rest/v1/rpc/push_items`, h, JSON.stringify({ rows }));
         if (r.status !== 200 && r.status !== 204) throw problem(r);
@@ -143,12 +152,13 @@ const AscentCloud = (() => {
       if (!st.url || !st.refresh) return { skipped: true };
       try {
         const a = api(st, await accessToken(st));
+        const offset = await a.clockOffset().catch(() => 0);
         const res = await runOffThread({
           getState: async () => ({ cursor: st.cursor || 0, shadow: st.shadow || {}, started: !!st.started, device: st.device }),
           setState: async s => { await patchState({ cursor: s.cursor, shadow: s.shadow, started: true }); },
-          loadDoc: docIO.load, saveDoc: docIO.save, pull: a.pull, push: a.push, now: () => Date.now(),
+          loadDoc: docIO.load, saveDoc: docIO.save, pull: a.pull, push: a.push, now: () => Date.now() + offset,
         });
-        await patchState({ lastSync: Date.now(), lastError: null, lastResult: res });
+        await patchState({ lastSync: Date.now(), lastError: null, lastResult: res, clockOffset: offset });
         return res;
       } catch (e) {
         await patchState({ lastError: String((e && e.message) || e), lastErrorAt: Date.now() }).catch(() => {});
