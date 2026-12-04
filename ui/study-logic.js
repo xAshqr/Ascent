@@ -251,6 +251,13 @@ function planDay(S, cal, now, opts = {}) {
     .filter(x => x.at > now - 3600e3 && x.at - now < 15 * DAY)
     .map(x => ({ ...x, subject: eventSubject(x.e, subjects) }))
     .map(x => ({ ...x, kind: testKind(x.e, x.subject), days: Math.max(0, Math.round((dayStartLocal(x.at) - dayStartLocal(now)) / DAY)) }));
+  // tests you added by hand in Study for a test count the same as calendar ones (a hand-added one
+  // on the same day as a calendar test for that subject is treated as the same test)
+  for (const c of S.practice?.customTests || []) {
+    if (!c.subject || !(c.at > now - 3600e3 && c.at - now < 15 * DAY) || !subjects.some(x => x.id === c.subject)) continue;
+    tests.push({ e: { uid: c.uid, title: c.title, description: c.description || "", own: true }, at: c.at, subject: c.subject,
+      kind: c.kind === "formative" ? "formative" : "summative", days: Math.max(0, Math.round((dayStartLocal(c.at) - dayStartLocal(now)) / DAY)) });
+  }
   const due = dueCards(S.cards, now, null, S);
 
   const n = Math.max(1, count);
@@ -303,7 +310,9 @@ function planDay(S, cal, now, opts = {}) {
     let focus, action = { mode: "home" };
     if (p.test) {
       // the same stages as Study for a test: find the gaps, then recall after a gap, then a mock
-      const name = TEST_WORDS.test(titleOf(p.test.e)) ? `"${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}"` : `the ${p.test.kind} test in "${p.test.e.title.replace(/^[^:]{2,40}:\s*/, "")}"`;
+      // calendar titles start with the subject ("Physics HL: Unit test"); your own are kept as typed
+      const title = p.test.e.own ? p.test.e.title : p.test.e.title.replace(/^[^:]{2,40}:\s*/, "");
+      const name = p.test.e.own || TEST_WORDS.test(titleOf(p.test.e)) ? `"${title}"` : `the ${p.test.kind} test in "${title}"`;
       const s = p.slot;
       if (s.last && s.of > 1 && p.test.days <= 1) focus = `Timed mock for ${name}${paper ? ` (or ${paper.title})` : ""}, then go over what you dropped marks on`;
       else if (s.first) focus = `Find the gaps for ${name}: questions on its topics, and explain anything shaky in simple words first`;

@@ -310,3 +310,19 @@ test("week: a heavy day before tests offers 30 more minutes, only if you take it
   assert.deepStrictEqual(q.blocks.map(b => b.minutes), [60, 60]);
   assert.strictEqual(L.planDay(S, { events: [] }, sun).boost, null, "no offer on a normal day");
 });
+
+test("week: a test you added by hand is planned like a calendar one", () => {
+  const S = weekState();
+  S.practice = { customTests: [{ uid: "own:1", title: "Vocab test: la famille", subject: "french", at: Date.parse("2026-12-08T09:00:00"), kind: "summative" }] };
+  const plans = runWeek(S, { events: [] }, FRI, 4);
+  const fr = plans.map(p => p.blocks.find(b => b.subject === "french"));
+  assert.ok(fr.filter(Boolean).length === 3, JSON.stringify(plans.map(p => p.blocks.map(b => b.subject))));
+  assert.strictEqual(fr[3].need, "required");
+  assert.match(fr[3].focus, /^Timed mock for "Vocab test: la famille"/);
+  assert.deepStrictEqual(fr[3].action, { mode: "prep", topic: "own:1" });
+  // also in the calendar for the same day: still one test, not two
+  const both = L.planDay(weekState(), { events: [{ uid: "c", title: "French ab initio: Vocab test", utc_ms: Date.parse("2026-12-08T10:00:00") }] }, FRI);
+  const S2 = weekState(); S2.practice = S.practice;
+  const dup = L.planDay(S2, { events: [{ uid: "c", title: "French ab initio: Vocab test", utc_ms: Date.parse("2026-12-08T10:00:00") }] }, FRI);
+  assert.deepStrictEqual(dup.week.flat().length, both.week.flat().length);
+});
