@@ -626,14 +626,14 @@ fn state_json(app: &AppHandle) -> serde_json::Value {
 }
 
 #[tauri::command]
-pub fn gate_state(app: AppHandle) -> serde_json::Value {
+pub async fn gate_state(app: AppHandle) -> serde_json::Value {
     state_json(&app)
 }
 
 /// The home page or Study lobby drew today's plan. The first plan of the day is the one that
 /// counts (an empty one can still be replaced).
 #[tauri::command]
-pub fn gate_plan(app: AppHandle, day: String, items: Vec<PlanItem>) -> serde_json::Value {
+pub async fn gate_plan(app: AppHandle, day: String, items: Vec<PlanItem>) -> serde_json::Value {
     let gate = app.state::<Gate>();
     let changed = {
         let mut f = gate.file.lock().unwrap();
@@ -653,7 +653,7 @@ pub fn gate_plan(app: AppHandle, day: String, items: Vec<PlanItem>) -> serde_jso
 
 /// Saves new rules: stricter ones apply now, looser ones in 24 hours.
 #[tauri::command]
-pub fn gate_rules(app: AppHandle, rules: Rules) -> Result<serde_json::Value, String> {
+pub async fn gate_rules(app: AppHandle, rules: Rules) -> Result<serde_json::Value, String> {
     let mut rules = rules;
     rules.groups.retain(|g| GROUPS.iter().any(|x| x.id == g));
     rules.groups.dedup();
@@ -697,7 +697,7 @@ pub fn gate_rules(app: AppHandle, rules: Rules) -> Result<serde_json::Value, Str
 }
 
 #[tauri::command]
-pub fn gate_cancel_pending(app: AppHandle) -> serde_json::Value {
+pub async fn gate_cancel_pending(app: AppHandle) -> serde_json::Value {
     let gate = app.state::<Gate>();
     gate.file.lock().unwrap().pending = None;
     gate.save();

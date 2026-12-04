@@ -8,6 +8,7 @@
 mod calendar;
 mod capture;
 mod commands;
+mod diag;
 mod favicon;
 mod gate;
 mod geometry;
@@ -785,6 +786,7 @@ fn main() {
 
             // the gate: closes games until today's plan is done (gate.rs)
             gate::start(&handle);
+            diag::start(&handle);
             if gate::launched_at_login() {
                 // started with Windows: straight into the Study lobby, before anything else
                 let _ = window.maximize();
@@ -806,47 +808,55 @@ fn main() {
             });
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![
-            commands::get_state,
-            commands::new_tab,
-            commands::activate_tab,
-            commands::close_tab,
-            commands::navigate,
-            commands::go,
-            commands::toggle_bookmark,
-            commands::get_library,
-            commands::remove_bookmark,
-            commands::clear_history,
-            commands::get_downloads,
-            commands::open_download,
-            commands::clear_downloads,
-            commands::show_downloads,
-            commands::suggest,
-            commands::home_data,
-            commands::allow_site,
-            commands::ui_action,
-            commands::sidebar,
-            commands::tab_drag,
-            commands::resize,
-            commands::space,
-            commands::space_menu,
-            calendar::calendar_data,
-            calendar::calendar_feed,
-            calendar::toggle_done,
-            calendar::classroom_script,
-            study::study_load,
-            study::study_save,
-            study::study_inbox_remove,
-            study::classroom_resources,
-            sync::sync_state,
-            sync::sync_http,
-            updates::update_action,
-            gate::gate_state,
-            gate::gate_plan,
-            gate::gate_rules,
-            gate::gate_cancel_pending,
-            gate::gate_unlock
-        ])
+        .invoke_handler({
+            let handler = tauri::generate_handler![
+                commands::get_state,
+                commands::new_tab,
+                commands::activate_tab,
+                commands::close_tab,
+                commands::navigate,
+                commands::go,
+                commands::toggle_bookmark,
+                commands::get_library,
+                commands::remove_bookmark,
+                commands::clear_history,
+                commands::get_downloads,
+                commands::open_download,
+                commands::clear_downloads,
+                commands::show_downloads,
+                commands::suggest,
+                commands::home_data,
+                commands::allow_site,
+                commands::ui_action,
+                commands::sidebar,
+                commands::tab_drag,
+                commands::resize,
+                commands::space,
+                commands::space_menu,
+                calendar::calendar_data,
+                calendar::calendar_feed,
+                calendar::toggle_done,
+                calendar::classroom_script,
+                study::study_load,
+                study::study_save,
+                study::study_inbox_remove,
+                study::classroom_resources,
+                sync::sync_state,
+                sync::sync_http,
+                updates::update_action,
+                gate::gate_state,
+                gate::gate_plan,
+                gate::gate_rules,
+                gate::gate_cancel_pending,
+                gate::gate_unlock,
+                diag::diag_page_stall
+            ];
+            // every command is noted for the freeze recorder (diag.rs)
+            move |invoke| {
+                diag::note(invoke.message.command());
+                handler(invoke)
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running Ascent");
 }
