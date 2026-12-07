@@ -326,3 +326,32 @@ test("week: a test you added by hand is planned like a calendar one", () => {
   const dup = L.planDay(S2, { events: [{ uid: "c", title: "French ab initio: Vocab test", utc_ms: Date.parse("2026-12-08T10:00:00") }] }, FRI);
   assert.deepStrictEqual(dup.week.flat().length, both.week.flat().length);
 });
+
+test("test day: a test stops being planned 2 hours before it starts, or after school if it has no time", () => {
+  const S = weekState(), mon = d => Date.parse("2026-12-07T" + d);
+  const timed = { events: [{ uid: "p", title: "Physics HL: Unit test", utc_ms: mon("13:00:00") }] };
+  assert.ok(L.planDay(S, timed, mon("10:30:00")).blocks.some(b => b.subject === "physics" && b.need), "still on 2.5 h before");
+  assert.ok(!L.planDay(S, timed, mon("11:30:00")).blocks.some(b => b.subject === "physics" && b.need), "gone 1.5 h before");
+  // all-day (ManageBac date only): until school ends, then gone
+  const allDay = { events: [{ uid: "a", title: "Physics HL: Unit test", date: "2026-12-07" }] };
+  assert.ok(L.planDay(S, allDay, mon("07:30:00")).blocks.some(b => b.subject === "physics" && b.need));
+  assert.ok(!L.planDay(S, allDay, mon("16:00:00")).blocks.some(b => b.subject === "physics" && b.need));
+  // a due time of 23:59 is the same as no time
+  const late = { events: [{ uid: "l", title: "Physics HL: Unit test", utc_ms: mon("23:59:00") }] };
+  assert.ok(!L.planDay(S, late, mon("16:00:00")).blocks.some(b => b.subject === "physics" && b.need));
+  // your own school end time
+  S.profile.plan = { schoolEnd: "17:00" };
+  assert.ok(L.planDay(S, allDay, mon("16:00:00")).blocks.some(b => b.subject === "physics" && b.need));
+  // a hand-added test has no time either
+  const S2 = weekState(); S2.practice = { customTests: [{ uid: "own:1", title: "Vocab test", subject: "french", at: mon("09:00:00"), kind: "summative" }] };
+  assert.ok(L.planDay(S2, { events: [] }, mon("08:00:00")).blocks.some(b => b.subject === "french" && b.need));
+  assert.ok(!L.planDay(S2, { events: [] }, mon("16:00:00")).blocks.some(b => b.subject === "french" && b.need));
+});
+
+test("test day: if you already studied for it today, the block stays (so the work still counts)", () => {
+  const S = weekState(), now = Date.parse("2026-12-07T12:00:00");
+  S.activity.studied[L.localDateKey(now)] = { physics: 30 };
+  const timed = { events: [{ uid: "p", title: "Physics HL: Unit test", utc_ms: Date.parse("2026-12-07T13:00:00") }] };
+  const b = L.planDay(S, timed, now).blocks.find(x => x.subject === "physics");
+  assert.ok(b && b.done && b.need === "required");
+});

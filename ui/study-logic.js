@@ -241,13 +241,24 @@ function testSchedule(S, tests, now, slots) {
   return { tests: list, byDay };
 }
 
+// A due time of 23:59 or midnight means "that day", not a real start time.
+function isEndOfDay(d) { const h = d.getHours(), m = d.getMinutes(); return (h === 23 && m >= 59) || (h === 0 && m === 0); }
+// When school ends today (Settings → Plan), default 15:30.
+function schoolEnd(S, now) {
+  const [h, m] = String(S.profile.plan?.schoolEnd || "15:30").split(":").map(Number), d = new Date(now);
+  d.setHours(h >= 0 && h < 24 ? h : 15, m >= 0 && m < 60 ? m : 30, 0, 0); return d.getTime();
+}
+
 function planDay(S, cal, now, opts = {}) {
   const minutes = opts.minutes ?? S.profile.plan?.minutes ?? 90, count = opts.subjects ?? S.profile.plan?.subjects ?? 2;
   const subjects = S.profile.subjects.filter(s => !s.core);
   const today = localDateKey(now), yesterday = localDateKey(now - DAY);
   const yest = S.activity.studied?.[yesterday] || {};
   const tests = (cal?.events || []).filter(e => isTestEvent(e))
-    .map(e => ({ e, at: (!TEST_WORDS.test(titleOf(e)) && testDateFrom(e.description, dueOf(e).at.getTime())) || dueOf(e).at.getTime() }))
+    .map(e => {
+      const d = dueOf(e), fromText = !TEST_WORDS.test(titleOf(e)) && testDateFrom(e.description, d.at.getTime());
+      return { e, at: fromText || d.at.getTime(), timed: !fromText && !d.allDay && !isEndOfDay(d.at) };
+    })
     .filter(x => x.at > now - 3600e3 && x.at - now < 15 * DAY)
     .map(x => ({ ...x, subject: eventSubject(x.e, subjects) }))
     .map(x => ({ ...x, kind: testKind(x.e, x.subject), days: Math.max(0, Math.round((dayStartLocal(x.at) - dayStartLocal(now)) / DAY)) }));
@@ -255,8 +266,17 @@ function planDay(S, cal, now, opts = {}) {
   // on the same day as a calendar test for that subject is treated as the same test)
   for (const c of S.practice?.customTests || []) {
     if (!c.subject || !(c.at > now - 3600e3 && c.at - now < 15 * DAY) || !subjects.some(x => x.id === c.subject)) continue;
-    tests.push({ e: { uid: c.uid, title: c.title, description: c.description || "", own: true }, at: c.at, subject: c.subject,
+    tests.push({ e: { uid: c.uid, title: c.title, description: c.description || "", own: true }, at: c.at, timed: false, subject: c.subject,
       kind: c.kind === "formative" ? "formative" : "summative", days: Math.max(0, Math.round((dayStartLocal(c.at) - dayStartLocal(now)) / DAY)) });
+  }
+  // On the day of a test, stop planning for it once it's (nearly) over: 2 hours before a test with
+  // a time, or when school ends for one without (all-day items, hand-added tests, dates read from a
+  // description). If you already studied that subject today, its block stays so the work counts.
+  const studiedToday = S.activity.studied?.[today] || {};
+  for (let i = tests.length - 1; i >= 0; i--) {
+    const t = tests[i];
+    if (t.days !== 0 || studiedToday[t.subject]) continue;
+    if (now >= (t.timed ? t.at - 2 * 3600e3 : schoolEnd(S, now))) tests.splice(i, 1);
   }
   const due = dueCards(S.cards, now, null, S);
 

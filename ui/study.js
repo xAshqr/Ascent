@@ -771,7 +771,7 @@
     const p = S.profile;
     $("sRet").innerHTML = [0.8, 0.85, 0.9, 0.93, 0.95, 0.97].map(r => `<option value="${r}">${Math.round(r * 100)}%</option>`).join("");
     $("sRet").value = String(p.srs?.retention ?? 0.9); $("sNew").value = p.srs?.newPerDay ?? 20;
-    $("sPm").value = p.plan?.minutes ?? 90; $("sPs").value = p.plan?.subjects ?? 2;
+    $("sPm").value = p.plan?.minutes ?? 90; $("sPs").value = p.plan?.subjects ?? 2; $("sSe").value = p.plan?.schoolEnd || "15:30";
     $("sR").value = p.target?.ranked ?? 3; $("sD").value = p.target?.reviewDays ?? 5; $("sPlan").value = p.weekendPlan || "";
     for (const [id, v] of [["sTok", p.core?.tok], ["sEe", p.core?.ee]]) { $(id).innerHTML = GRADES.map(g => `<option value="${g}">${g || "Not set"}</option>`).join(""); $(id).value = v || ""; }
     const tiers = p.tiers || DEFAULT_TIERS;
@@ -800,7 +800,7 @@
     S.profile = { ...p, subjects: subs, tiers, weekendPlan: $("sPlan").value.trim(),
       target: { ranked: Math.max(0, parseInt($("sR").value) || 0), reviewDays: Math.min(7, Math.max(0, parseInt($("sD").value) || 0)) },
       core: { tok: $("sTok").value, ee: $("sEe").value },
-      plan: { minutes: Math.max(15, parseInt($("sPm").value) || 90), subjects: Math.min(4, Math.max(1, parseInt($("sPs").value) || 2)) },
+      plan: { minutes: Math.max(15, parseInt($("sPm").value) || 90), subjects: Math.min(4, Math.max(1, parseInt($("sPs").value) || 2)), schoolEnd: /^\d{2}:\d{2}$/.test($("sSe").value) ? $("sSe").value : "15:30" },
       srs: { retention: Number($("sRet").value) || 0.9, newPerDay: Math.max(0, parseInt($("sNew").value) || 0) } };
     setDirty(false); save(); render();
   });
