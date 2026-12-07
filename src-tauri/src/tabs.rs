@@ -120,6 +120,9 @@ pub(crate) fn build_tab_webview(
     let nav_app = app.clone();
     let builder = WebviewBuilder::new(label(id), target)
         .incognito(private)
+        // Windows: WebView2's own Ctrl+= / Ctrl+- / Ctrl+0 and Ctrl+scroll zoom (zoom.rs). Not on
+        // the Mac, where this would add a script that can't reach Ascent from websites anyway
+        .zoom_hotkeys_enabled(cfg!(windows))
         .initialization_script(SHARP_CANVAS_JS)
         // Phishing, malware and Study-focus check before every page loads
         .on_navigation(move |url| {
@@ -332,6 +335,7 @@ pub(crate) fn build_tab_webview(
         .map_err(|e| e.to_string())?;
     winkeys::hook(app, &wv);
     adblock::hook(app, &wv);
+    zoom::restore(&wv, id);
     Ok(())
 }
 
@@ -401,6 +405,7 @@ pub(crate) fn close(app: &AppHandle, id: u32) {
             return;
         };
         let gone = b.tabs.remove(pos);
+        zoom::forget(id);
         if !gone.url.is_empty() && !gone.url.contains("blocked.html") {
             if !gone.private {
                 b.closed.push((gone.url.clone(), gone.workspace.clone()));
@@ -718,6 +723,7 @@ pub(crate) fn show_panel(app: &AppHandle, url: &str) {
             if let Some(window) = app.get_window("main") {
                 let new_window_app = app.clone();
                 let builder = WebviewBuilder::new("panel", WebviewUrl::External(target))
+                    .zoom_hotkeys_enabled(cfg!(windows))
                     .initialization_script(SHARP_CANVAS_JS)
                     .on_new_window(move |url, _| handle_new_window(&new_window_app, url, None));
                 #[cfg(target_os = "macos")]

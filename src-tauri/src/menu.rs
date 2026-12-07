@@ -47,7 +47,15 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .separator()
         .cut()
         .copy()
-        .paste()
+        .paste();
+    // WebView2 does Ctrl+Shift+V by itself on Windows (paste.rs)
+    #[cfg(not(windows))]
+    let edit = edit.item(&item(
+        "paste_plain",
+        "Paste and Match Style",
+        "Shift+CmdOrCtrl+V",
+    )?);
+    let edit = edit
         .select_all()
         .separator()
         .item(&item("find", "Find…", "CmdOrCtrl+F")?)
@@ -65,6 +73,14 @@ pub(crate) fn build_menu(app: &AppHandle) -> tauri::Result<()> {
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(&item("reload", "Reload Page", "CmdOrCtrl+R")?)
+        .separator()
+        // zoom.rs; with no shortcut rather than no menu if a key name isn't understood
+        .item(&item("zoom_in", "Zoom In", "CmdOrCtrl+=").or_else(|_| plain("zoom_in", "Zoom In"))?)
+        .item(
+            &item("zoom_out", "Zoom Out", "CmdOrCtrl+-")
+                .or_else(|_| plain("zoom_out", "Zoom Out"))?,
+        )
+        .item(&item("zoom_reset", "Actual Size", "CmdOrCtrl+0")?)
         .separator()
         .item(&item(
             "split",
@@ -199,6 +215,11 @@ pub(crate) fn run_action(app: &AppHandle, id: &str) {
                 }
             }
             "reload" => go(app.clone(), "reload".into()),
+            "zoom_in" => zoom::zoom_active(app, 1),
+            "zoom_out" => zoom::zoom_active(app, -1),
+            "zoom_reset" => zoom::zoom_active(app, 0),
+            #[cfg(not(windows))]
+            "paste_plain" => paste::paste_plain(app),
             "back" => go(app.clone(), "back".into()),
             "forward" => go(app.clone(), "forward".into()),
             "bookmark" => {

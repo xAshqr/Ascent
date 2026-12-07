@@ -18,6 +18,8 @@ mod icons;
 mod ics;
 mod layout;
 mod menu;
+#[cfg(not(windows))]
+mod paste;
 mod protection;
 mod sheet;
 mod sleep;
@@ -27,6 +29,7 @@ mod sync;
 mod tabs;
 mod updates;
 mod winkeys;
+mod zoom;
 
 use serde::{Deserialize, Serialize};
 use std::{
