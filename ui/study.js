@@ -26,7 +26,7 @@
   function fromDoc(d) {
     return { profile: d.profile || starterProfile(), sessions: d.sessions || [], cards: d.cards || [], activity: d.activity || { reviews: {} }, resources: d.resources || [], revlog: d.revlog || [],
       classMap: d.classMap || {}, classesConfirmed: d.classesConfirmed || [], classes: d.classes || [], pending: d.pending || [], dismissed: d.dismissed || [], lastSync: d.lastSync || 0,
-      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [], confidence: {} }, d.practice || {}), projects: d.projects || [], extra: extraOf(d) };
+      practice: Object.assign({ attempts: [], flagged: [], mocks: [], blurts: [], feynman: [], points: {}, own: [], confidence: {}, objectives: {}, covered: {}, teach: [], papers: [], coursework: [] }, d.practice || {}), projects: d.projects || [], extra: extraOf(d) };
   }
   function adopt(d) {
     Object.assign(S, fromDoc(d));
@@ -180,7 +180,7 @@
     $("tasks").querySelectorAll("a.task").forEach(a => a.addEventListener("click", () => {
       const t = tasks[+a.dataset.i];
       if (t.kind === "milestone") { setTimeout(() => $("projBox").scrollIntoView({ behavior: "smooth", block: "center" }), 0); return; }
-      if (t.drill) { Practice.open("questions", t.drill.subject, t.drill.topic); return; }
+      if (t.drill) { Practice.open("questions", t.drill.subject, t.drill.topic, t.drill.mistakes ? "mistakes" : ""); return; }
       if (t.subject) { $("lSub").value = t.subject; renderLogTopics(); renderLogResources(); if (t.res) { $("lRes").value = t.res; pickLogResource(); } }
     }));
 

@@ -130,6 +130,15 @@
     <!-- study for a test -->
     <div class="pr-mode" id="pm-prep"><div id="prepBody"></div></div>
 
+    <!-- teach it -->
+    <div class="pr-mode" id="pm-teach"><div id="tcBody"></div><div id="tcPast"></div></div>
+
+    <!-- past papers -->
+    <div class="pr-mode" id="pm-papers"><div id="ppBody"></div></div>
+
+    <!-- coursework -->
+    <div class="pr-mode" id="pm-coursework"><div id="cwBody"></div></div>
+
     <!-- feynman -->
     <div class="pr-mode" id="pm-feynman">
       <div id="fyBody"></div>
@@ -137,8 +146,12 @@
     </div>
 
     <details class="panel pr-points" id="prPoints">
-      <summary style="cursor:pointer;font-weight:600">Key points for this topic</summary>
-      <p class="small muted">What Blurt and Feynman check you against. One per line, as <code>cue | point</code>. Saving your own list replaces the built-in one for this topic.</p>
+      <summary style="cursor:pointer;font-weight:600">Learning objectives and key points</summary>
+      <h3 style="margin:14px 0 6px">Learning objectives</h3>
+      <div id="objList"></div>
+      <div class="row" style="margin-top:8px"><button class="btn ghost sm" type="button" id="objGen">✦ Write learning objectives with AI</button><span class="msg" id="objMsg"></span></div>
+      <h3 style="margin:18px 0 6px">What you're checked against</h3>
+      <p class="small muted">What Blurt, Feynman and Teach check you against: the learning objectives if there are some, otherwise the built-in key points. One per line, as <code>cue | point</code>. Saving your own list replaces both for this topic.</p>
       <textarea id="ptText" style="min-height:160px"></textarea>
       <div class="row" style="margin-top:8px"><button class="btn" type="button" id="ptSave">Save key points</button><button class="btn ghost" type="button" id="ptReset">Use the built-in list</button><span class="msg" id="ptMsg"></span></div>
     </details>
@@ -306,7 +319,7 @@
       <div class="stack" data-pane="ai" hidden>
         <div class="panel">
           <h2>AI marking</h2>
-          <p class="small muted" style="margin-top:0">Marks your practice answers against the mark scheme (photos of handwritten working too), writes new questions for any topic, and checks your blurts and explanations. It uses your own free keys, so it costs nothing as long as you never add billing or a card to either account. When the free quota runs out it just stops until it resets. The keys sync to your other devices.</p>
+          <p class="small muted" style="margin-top:0">Marks your practice answers (photos of handwritten working too, and long answers with markbands), gives hints when you're stuck, writes new questions and learning objectives for any topic, checks blurts and explanations, plays the student in Teach it, and gives feedback on IA, EE and TOK drafts. It uses your own free keys, so it costs nothing as long as you never add billing or a card to either account. When the free quota runs out it just stops until it resets. The keys sync to your other devices.</p>
           <label class="f">Gemini key (main)<input id="aiGem" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false"></label>
           <p class="small muted" style="margin:6px 0 14px">Free at <b>aistudio.google.com</b> → Get API key. Use your personal Google account: school accounts often have it turned off.</p>
           <label class="f">Groq key (backup, optional)<input id="aiGroq" type="password" placeholder="gsk_…" autocomplete="off" spellcheck="false"></label>
@@ -363,6 +376,7 @@
 <script src="subtopics.js"></script>
 <script src="practice-logic.js"></script>
 <script src="ai.js"></script>
+<script src="command-terms.js"></script>
 <script src="practice.js"></script>
 
 <script src="keys.js"></script>

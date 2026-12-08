@@ -178,3 +178,35 @@ test("one shared word in the details doesn't pull in another topic", () => {
   const phys = SYLLABUS.physics.topics.map(t => t.name);
   assert.deepStrictEqual(P.detectTestTopics("Physics HL: Unit test A.2 forces\nTest on Friday covering forces, momentum and impulse. Also some kinematics (projectiles).", phys, SUBTOPICS.physics), ["A.1 Kinematics", "A.2 Forces and momentum"]);
 });
+
+test("mistakes: lost marks land in the log, are due a day later, and leave on full marks", () => {
+  const qs = [{ id: "a", subject: "physics", topic: "T", points: ["A1 x", "A1 y"], marks: 2 }, { id: "b", subject: "physics", topic: "T", points: ["A1 x"], marks: 1 }, { id: "c", subject: "math", topic: "T", points: ["A1 x"], marks: 1 }];
+  const day = 86400000, now = 10 * day;
+  const at = [{ q: "a", got: 1, of: 2, at: now - 2 * day }, { q: "b", got: 0, of: 1, at: now - 3600e3 }, { q: "c", got: 0, of: 1, at: now - 2 * day }];
+  const log = P.mistakeLog(qs, at, [], now, "physics");
+  assert.deepStrictEqual(log.map(x => [x.q.id, x.due]), [["a", true], ["b", false]]);
+  assert.strictEqual(P.mistakeLog(qs, [...at, { q: "a", got: 2, of: 2, at: now }], [], now, "physics").length, 1);
+  assert.strictEqual(P.mistakeLog(qs, at, ["a"], now, "physics").length, 1);
+});
+
+test("learning objectives become key points, and coverage counts them", () => {
+  const o = [{ sub: "A", cue: "SUVAT", text: "Use SUVAT for constant acceleration." }, { sub: "A", cue: "Drag", text: "Describe drag and terminal velocity." }];
+  const pts = P.objectivePoints(o);
+  assert.deepStrictEqual(pts[0].slice(0, 2), ["SUVAT", "Use SUVAT for constant acceleration."]);
+  assert.ok(pts[1][2].includes("terminal"));
+  assert.deepStrictEqual(P.objectiveCoverage(o, { "Describe drag and terminal velocity.": 1 }), { done: 1, total: 2, pct: 50 });
+});
+
+test("a paper scored by question counts only each topic's own marks", () => {
+  const sessions = [{ subject: "physics", score: 30, max: 50, topics: ["A.1 Kinematics", "B.1 Thermal"], topicScores: { "A.1 Kinematics": [2, 10], "B.1 Thermal": [28, 40] }, at: 1 }];
+  const pr = P.topicProgress([], { attempts: [] }, sessions, "physics", "A.1 Kinematics", []);
+  assert.strictEqual(pr.papers.pct, 20);
+  const pr2 = P.topicProgress([], { attempts: [] }, sessions, "physics", "C.1 SHM", []);
+  assert.strictEqual(pr2.papers, null);
+});
+
+test("long-answer questions carry their own total and stay out of mocks", () => {
+  const qs = P.practiceQuestions([], [{ id: "own:1", subject: "geo", topic: "T", kind: "band", max: 10, bands: [], points: ["x"], text: "Evaluate…", command: "Evaluate" }]);
+  assert.strictEqual(qs[0].marks, 10);
+  assert.strictEqual(P.buildMock(qs, [], { subject: "geo", topics: [], marks: 40 }).questions.length, 0);
+});

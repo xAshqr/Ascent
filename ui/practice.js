@@ -4,15 +4,18 @@
   const $ = id => document.getElementById(id);
   const esc = s => Study.esc(s);
   const P = () => Study.S.practice;
-  const MODES = ["questions", "mock", "blurt", "feynman", "prep"];
+  const MODES = ["questions", "mock", "blurt", "feynman", "teach", "prep", "papers", "coursework"];
   const ABOUT = {
     questions: "Questions written for your syllabus, with mark schemes. Answer, then AI marks it point by point (or you do). Topics you score low on come up in Today.",
     mock: "A timed paper built from the bank. Pick topics and length, sit it in one go, then mark it. Ranked mocks move your peak.",
     blurt: "Pick a topic and a timer, then get everything you remember down as a mind map, with no notes. Then check it against the key points.",
     feynman: "Explain a topic in plain words, as if to a 12-year-old. Wherever you get stuck or reach for jargon is a gap. Check it against the key points.",
     prep: "Pick a test. Ascent works out its topics, weighs how sure you feel against your results, and lays out what to do each day until then.",
+    teach: "Teach the topic to a curious student (the AI). It asks one question at a time, objective by objective, and pushes back when something's vague. Where you can't explain it is a gap.",
+    papers: "Every past paper for this subject: which you've done, your score, and how each topic went. Add papers from your Classroom files or by hand.",
+    coursework: "Feedback on an IA, Extended Essay or TOK draft, criterion by criterion, like a moderator would give. It advises; it never rewrites your work.",
   };
-  const NAMES = { questions: "Questions", mock: "Mock exam", blurt: "Blurt", feynman: "Explain it simply", prep: "Study for a test" };
+  const NAMES = { questions: "Questions", mock: "Mock exam", blurt: "Blurt", feynman: "Explain it simply", teach: "Teach it", prep: "Study for a test", papers: "Past papers", coursework: "Coursework feedback" };
   let mode = "home", subject = null, topic = "";
   let all = [];                                   // bank + your own questions, with ids
   const subsOf = (sid, t) => (SUBTOPICS[sid] && SUBTOPICS[sid][t]) || [];
@@ -25,13 +28,14 @@
 
   // ---------- moving around: Practice home, then one activity for one topic ----------
   // something in progress that leaving would throw away
-  const busy = () => (mode === "mock" && P().live && P().live.stage === "exam") || (mode === "blurt" && bl && bl.stage === "map");
-  let qsub = "", prepUid = "", backTo = "";
-  function go(m, t, sub) {
+  const busy = () => (mode === "mock" && P().live && P().live.stage === "exam") || (mode === "blurt" && bl && bl.stage === "map") || (mode === "teach" && tc && tc.stage === "chat" && tc.msgs.length > 1);
+  let qsub = "", prepUid = "", backTo = "", qsrc = "";
+  function go(m, t, sub, src) {
     if (m === "prep") { if (busy()) { Study.setStatus("Finish or abandon what you're doing first."); return; } mode = m; if ((t || "") !== prepUid) showAllT = false; prepUid = t || ""; backTo = ""; frame(); body(); scrollTo(0, 0); return; }
     if (busy() && m !== mode) { Study.setStatus("Finish or abandon what you're doing first."); return; }
-    mode = m; if (t !== undefined) topic = t; qsub = sub || "";
+    mode = m; if (t !== undefined) topic = t; qsub = sub || ""; qsrc = m === "questions" ? src || "" : "";
     if (m === "questions") { cur = null; stage = "answer"; }
+    if (m === "teach" && tc?.stage !== "chat") tc = null;
     if (m === "blurt" && bl?.stage !== "map") bl = null;
     if (m === "feynman") fy = null;
     if (m === "mock") mkPaper = null;
@@ -56,14 +60,15 @@
     if (!home) {
       $("prAbout").textContent = ABOUT[mode];
       $("prBack").textContent = backTo && mode !== "prep" ? "← Test prep" : mode === "prep" && prepUid ? "← All tests" : "← " + Study.subName(subject);
-      $("prWhere").innerHTML = `<b>${esc(NAMES[mode])}</b>${mode === "questions" && qsub ? ` <span class="muted">· ${esc(qsub)}</span>` : ""}`;
+      $("prWhere").innerHTML = `<b>${esc(mode === "questions" && qsrc === "mistakes" ? "Redo mistakes" : NAMES[mode])}</b>${mode === "questions" && qsub ? ` <span class="muted">· ${esc(qsub)}</span>` : ""}`;
       const names = topicsOf(subject), sel = $("prTopicSel");
-      sel.hidden = mode === "mock" || mode === "prep";
+      sel.hidden = ["mock", "prep", "papers", "coursework"].includes(mode);
       if (mode !== "questions" && mode !== "prep" && !topic) topic = names[0] || "";
       sel.innerHTML = (mode === "questions" ? `<option value="">All topics</option>` : "") + names.map(t => `<option value="${esc(t)}">${esc(t)}</option>`).join("");
       sel.value = topic; sel.disabled = busy();
     }
-    $("prPoints").hidden = !(mode === "blurt" || mode === "feynman") || !topic;
+    $("prPoints").hidden = !["blurt", "feynman", "teach"].includes(mode) || !topic;
+    if (!$("prPoints").hidden) drawObjectives();
     if (!$("prPoints").hidden && document.activeElement !== $("ptText")) $("ptText").value = points().map(([c, p]) => c === p ? c : `${c} | ${p}`).join("\n");
   }
   function body() {
@@ -73,7 +78,10 @@
     if (mode === "mock") drawMock();
     if (mode === "blurt") drawBlurt();
     if (mode === "feynman") drawFeynman();
+    if (mode === "teach") drawTeach();
     if (mode === "prep") drawPrep();
+    if (mode === "papers") drawPapers();
+    if (mode === "coursework") drawCoursework();
     drawPast();
   }
   // ---------- the subject page: banner, tabs, then tools grouped as Practice, Learn, Review ----------
@@ -88,6 +96,9 @@
     notes: '<path d="M5 4h10l4 4v12H5z"/><path d="M8 11h8M8 14.5h8M8 18h5"/>',
     cards: '<rect x="3" y="7" width="13" height="13" rx="2"/><path d="M7 3.5h11a2 2 0 0 1 2 2V16"/>',
     drill: '<path d="M4 20l6-6M14 4l6 6-8 8-6-6z"/>',
+    redo: '<path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/>',
+    teach: '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 5h5v5h-3l-2 2z"/>',
+    coursework: '<path d="M6 3h12v18H6z"/><path d="M9 8h6M9 12h6M9 16h3"/><path d="M15 16l1.5 1.5L19 15"/>',
   };
   const tile = (key, color, title, sub, act) => `<button type="button" class="tile" data-act="${act}"><span class="tico" style="--c:${color}"><svg viewBox="0 0 24 24" aria-hidden="true">${ICON[key]}</svg></span><span class="tt"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ""}</span></button>`;
   function drawHome() {
@@ -98,23 +109,30 @@
     const reading = S.resources.filter(x => x.subject === subject && x.kind !== "paper" && x.kind !== "markscheme").length;
     const cards = S.cards.filter(c => c.subject === subject).length, due = dueCards(S.cards, now, subject, S).length;
     const weak = weakestTopic(all, P().attempts, [sub], flagged());
+    const mistakes = mistakeLog(all, P().attempts, flagged(), now, subject), mDue = mistakes.filter(x => x.due).length;
+    const pp = (P().papers || []).filter(x => x.subject === subject), ppDone = pp.filter(x => x.done).length;
     const m = topicMastery(all, P().attempts, subject, flagged());
     const badge = t => { const v = m[t]; if (!v || v.pct === null) return ""; return `<span class="pct ${v.pct >= 70 ? "good" : v.pct >= 50 ? "mid" : "low"}">${v.pct}%</span>`; };
     const tools = `
       <section class="sec"><h3 class="sech">Practice</h3><div class="tiles">
         ${tile("bank", "#6c7cf0", "Question bank", `${countIn("")} questions`, "bank")}
+        ${tile("redo", "#e0524a", "Mistakes", mistakes.length ? `${mDue ? mDue + " to redo now, " : ""}${mistakes.length} in the log` : "Questions you lose marks on land here", "redo")}
         ${tile("exam", "#ef8a3c", "Exam builder", "Timed mock from the bank", "mock")}
-        ${tile("papers", "#e0524a", "Past papers", papers ? `${papers} paper${papers === 1 ? "" : "s"}` : "From Classroom and ManageBac", "papers")}
+        ${tile("papers", "#d9534f", "Past papers", pp.length ? `${ppDone} of ${pp.length} done` : papers ? `${papers} in your files` : "Track every paper you sit", "papers")}
         ${tile("log", "#9b6cf0", "Log a paper", "Score a paper done elsewhere", "log")}
       </div></section>
       <section class="sec"><h3 class="sech">Learn</h3><div class="tiles">
         ${tile("blurt", "#e8b33a", "Blurt", "Mind map from memory", "blurt")}
-        ${tile("explain", "#3cb6a4", "Explain it simply", "The Feynman technique", "feynman")}
+        ${tile("explain", "#3cb6a4", "Explain it simply", "The Feynman technique, written", "feynman")}
+        ${tile("teach", "#2f9fd1", "Teach it", "Explain it to an AI student", "teach")}
         ${tile("notes", "#4f9be8", "Notes and videos", reading ? `${reading} resource${reading === 1 ? "" : "s"}` : "Your class materials", "notes")}
       </div></section>
       <section class="sec"><h3 class="sech">Review</h3><div class="tiles">
         ${tile("cards", "#4fbf7a", "Flashcards", cards ? `${due} due, ${cards} cards` : "No cards yet", "cards")}
         ${weak ? tile("drill", "#e0524a", "Weakest topic", `${weak.topic}, ${weak.pct}%`, "drill") : ""}
+      </div></section>
+      <section class="sec"><h3 class="sech">Coursework</h3><div class="tiles">
+        ${tile("coursework", "#7a8a99", "IA, EE and TOK feedback", (P().coursework || []).length ? `${(P().coursework || []).length} report${(P().coursework || []).length === 1 ? "" : "s"}` : "Criterion by criterion", "coursework")}
       </div></section>`;
     const topics = topicsHtml(sub);
     $("prHome").innerHTML = `
@@ -147,7 +165,8 @@
     $("prGoal").onclick = () => { sub.target = target >= 7 ? 4 : target + 1; Study.save(); drawHome(); };
     const acts = {
       bank: () => go("questions", ""), mock: () => go("mock"), blurt: () => go("blurt", topic || ""), feynman: () => go("feynman", topic || ""),
-      papers: () => Study.openResources(subject), notes: () => Study.openResources(subject), log: () => Study.openLog(subject),
+      teach: () => go("teach", topic || ""), redo: () => go("questions", "", "", "mistakes"), coursework: () => go("coursework"),
+      papers: () => go("papers"), notes: () => Study.openResources(subject), log: () => Study.openLog(subject),
       cards: () => Study.openReview(subject), drill: () => go("questions", weak.topic),
     };
     $("prHome").querySelectorAll("[data-act]").forEach(b => b.onclick = acts[b.dataset.act]);
@@ -309,6 +328,7 @@
         p.papers ? `Papers ${p.papers.pct}% (${p.papers.n})` : "",
         p.blurt ? `Blurt ${p.blurt.hit}/${p.blurt.total}` : "",
         p.feynman ? `Explain ${p.feynman.hit}/${p.feynman.total}` : "",
+        (() => { const o = objectiveCoverage(P().objectives?.[ckey(t)], P().covered?.[ckey(t)]); return o.total ? `Objectives ${o.done}/${o.total} shown` : ""; })(),
         r?.state === "verified" ? "Ranked ✓ recently" : r?.state === "stale" ? "Ranked, needs re-checking" : "",
       ].filter(Boolean);
       return `<div class="tcard ${isOpen ? "open" : ""} ${gap ? "gap-" + gap : ""}">
@@ -318,7 +338,7 @@
         ${isOpen ? `<div class="tbody">
           <div class="small muted">${stats.join(" · ")}</div>
           ${gap === "over" ? `<div class="note warn">You feel ${CONF[c - 1].toLowerCase()} here, but your results average ${p.score}%. Do some questions to check.</div>` : gap === "under" ? `<div class="note good">Your results average ${p.score}%: you know this better than you think.</div>` : ""}
-          <div class="row"><button type="button" class="btn ghost sm" data-go="questions" data-t="${esc(t)}">Questions</button><button type="button" class="btn ghost sm" data-go="blurt" data-t="${esc(t)}">Blurt</button><button type="button" class="btn ghost sm" data-go="feynman" data-t="${esc(t)}">Explain</button></div>
+          <div class="row"><button type="button" class="btn ghost sm" data-go="questions" data-t="${esc(t)}">Questions</button><button type="button" class="btn ghost sm" data-go="blurt" data-t="${esc(t)}">Blurt</button><button type="button" class="btn ghost sm" data-go="feynman" data-t="${esc(t)}">Explain</button><button type="button" class="btn ghost sm" data-go="teach" data-t="${esc(t)}">Teach</button></div>
           ${subs.length ? `<div class="subrows">${subs.map(([st]) => { const q = p.subs[st]; return `<div class="subrow"><span class="sn">${esc(st)}</span>${dots(ckey(t, st))}${bar(q.pct, q.total ? `${q.total} q` : "–")}
             ${q.total ? `<button type="button" class="x small" data-go="questions" data-t="${esc(t)}" data-sub="${esc(st)}">Practise</button>` : `<span class="x small" style="visibility:hidden">Practise</span>`}</div>`; }).join("")}</div>` : ""}
         </div>` : ""}
@@ -337,10 +357,15 @@
   // ---------- questions ----------
   // With an AI key, "Mark it" sends your answer (and a photo of your working, if any) to be marked
   // against the mark scheme; the marks it gives come pre-ticked, with a reason for each, and you
-  // can still change any of them. Without a key, or if it fails, you mark yourself as before.
+  // can still change any of them. Long answers are marked with markbands instead. A tutor under
+  // each question gives hints without giving the answer away, and explains fully once marked.
   AscentAI.useKeys(() => (Study.S && Study.S.extra && Study.S.extra.ai) || {});
-  let cur = null, stage = "answer", skip = [], genBusy = false;
+  let cur = null, stage = "answer", skip = [], genBusy = false, queue = [];
   const subjOf = id => Study.subjects().find(x => x.id === id) || { name: id };
+  // which kinds of question AI writes for a subject: short (mark points), long (markbands) or both
+  const LONG_ONLY = ["english", "french", "tok"], BOTH = ["geo"];
+  const kindsFor = sid => LONG_ONLY.includes(sid) ? ["long"] : BOTH.includes(sid) ? ["short", "long"] : ["short"];
+  const isBand = q => q && q.kind === "band";
   async function photoOf(file) {
     const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
     // big phone photos are shrunk to 1600 px, which is plenty to read handwriting
@@ -351,96 +376,165 @@
     const small = c.toDataURL("image/jpeg", 0.85);
     return { type: "image/jpeg", data: small.split(",")[1], url: small };
   }
+  // AI writes new questions for a topic; with `focus`, aimed at those gaps. Returns the new ids.
+  async function writeQuestions(sid, t, kind, n, focus) {
+    const s = subjOf(sid), opts = { subject: sid, subjectName: s.name, level: s.level, topic: t, subtopics: subsOf(sid, t).map(x => x[0]), n, focus,
+      existing: all.filter(q => q.subject === sid && q.topic === t).map(q => q.text) };
+    const list = kind === "long" ? await AscentAI.writeLong(opts) : await AscentAI.write(opts);
+    const ids = [];
+    for (const q of list) { const id = "own:" + Study.uid(); ids.push(id); P().own.push({ id, subject: sid, topic: t, ...q, ai: true, made: Date.now() }); }
+    refreshBank(); Study.save();
+    return ids;
+  }
   function genHtml() {
     const t = topic || cur?.topic;
-    if (!t) return "";
-    return `<div class="row aigen"><button class="btn ghost sm" type="button" id="qGen" ${genBusy ? "disabled" : ""}>${genBusy ? "Writing questions…" : `✦ Write 5 new questions on ${esc(t)}`}</button><span class="mksg" id="qGenMsg"></span></div>`;
+    if (!t || qsrc === "mistakes") return "";
+    const label = k => k === "long" ? `✦ Write 3 long-answer questions on ${esc(t)}` : `✦ Write 5 new questions on ${esc(t)}`;
+    return `<div class="row aigen">${kindsFor(subject).map(k => `<button class="btn ghost sm" type="button" data-gen="${k}" ${genBusy ? "disabled" : ""}>${genBusy ? "Writing questions…" : label(k)}</button>`).join("")}<span class="mksg" id="qGenMsg"></span></div>`;
   }
   function wireGen() {
-    const b = $("qGen"); if (!b) return;
-    b.onclick = async () => {
-      const t = topic || cur?.topic;
+    $("prQ").querySelectorAll("[data-gen]").forEach(b => b.onclick = async () => {
+      const t = topic || cur?.topic, kind = b.dataset.gen;
       if (!AscentAI.ready()) { Study.msg($("qGenMsg"), "Add a free Gemini key in Settings → AI first.", true); return; }
-      genBusy = true; b.disabled = true; b.textContent = "Writing questions…";
-      const s = subjOf(subject);
+      genBusy = true; $("prQ").querySelectorAll("[data-gen]").forEach(x => { x.disabled = true; x.textContent = "Writing questions…"; });
       try {
-        const list = await AscentAI.write({ subjectName: s.name, level: s.level, topic: t, subtopics: subsOf(subject, t), n: 5,
-          existing: all.filter(q => q.subject === subject && q.topic === t).map(q => q.text) });
-        for (const q of list) P().own.push({ id: "own:" + Study.uid(), subject, topic: t, command: q.command, text: q.text, points: q.points, ai: true, made: Date.now() });
-        refreshBank(); Study.save(); genBusy = false;
-        if (!cur || stage === "answer") cur = null;
-        drawQuestion(); Study.msg($("qGenMsg"), `Added ${list.length} question${list.length === 1 ? "" : "s"} on ${t}. If one looks wrong, click "This question is wrong" to delete it.`);
-      } catch (e) { genBusy = false; b.disabled = false; b.textContent = `✦ Write 5 new questions on ${t}`; Study.msg($("qGenMsg"), e.message, true); }
-    };
+        const ids = await writeQuestions(subject, t, kind, kind === "long" ? 3 : 5);
+        genBusy = false; queue = ids.slice(); if (stage === "answer") cur = null;
+        drawQuestion(); Study.msg($("qGenMsg"), `Added ${ids.length} question${ids.length === 1 ? "" : "s"} on ${t}. If one looks wrong, click "This question is wrong" to delete it.`);
+      } catch (e) { genBusy = false; drawQuestion(); Study.msg($("qGenMsg"), e.message, true); }
+    });
   }
+  // the next question: one AI just wrote for you, a mistake due for a redo, or the bank's pick
+  function pickQuestion() {
+    queue = queue.filter(id => all.some(q => q.id === id) && !flagged().includes(id));
+    if (queue.length) return all.find(q => q.id === queue[0]);
+    if (qsrc === "mistakes") {
+      const list = mistakeLog(all, P().attempts, flagged(), Date.now(), subject).filter(x => !topic || x.q.topic === topic);
+      const due = list.filter(x => x.due), pool = (due.length ? due : list).filter(x => !skip.includes(x.q.id));
+      return (pool[0] || (due.length ? due : list)[0])?.q || null;
+    }
+    return nextQuestion(all, P().attempts, { subject, topic, sub: qsub, flagged: flagged(), skip });
+  }
+  const done = () => { queue = queue.filter(id => id !== cur.id); skip = [...skip.slice(-5), cur.id]; cur = null; };
   function drawQuestion() {
-    if (!cur || cur.subject !== subject || (topic && cur.topic !== topic) || (qsub && cur.sub !== qsub)) { cur = nextQuestion(all, P().attempts, { subject, topic, sub: qsub, flagged: flagged(), skip }); stage = "answer"; }
+    if (!cur || cur.subject !== subject || (topic && cur.topic !== topic && !queue.includes(cur.id)) || (qsub && cur.sub !== qsub)) { cur = pickQuestion(); stage = "answer"; }
     if (!cur) {
+      if (qsrc === "mistakes") {
+        $("prQ").innerHTML = `<div class="calm">No mistakes to redo${topic ? " on " + esc(topic) : ""}. Every question you lose marks on lands here, and comes back the next day until you get full marks.</div>`;
+        return;
+      }
       const others = [...new Set(all.filter(q => q.subject === subject && !flagged().includes(q.id)).map(q => q.topic))];
-      $("prQ").innerHTML = `<div class="calm">No questions ${topic ? "on " + esc(topic) + " " : "for this subject "}yet.${others.length ? ` There are some on ${others.slice(0, 4).map(esc).join(", ")}.` : ""} You can add your own below${topic ? ", or have AI write some" : ""}.</div>${genHtml()}`;
+      $("prQ").innerHTML = `<div class="calm">No questions ${topic ? "on " + esc(topic) + " " : "for this subject "}yet.${others.length ? ` There are some on ${others.slice(0, 4).map(esc).join(", ")}.` : ""} You can add your own below${topic ? ", or have AI write some" : ", or pick a topic and have AI write some"}.</div>${genHtml()}`;
       wireGen();
       return;
     }
-    const last = latestAttempts(P().attempts)[cur.id];
-    const head = `<div class="qmeta"><span class="tag">${esc(cur.command)}</span><span class="muted">${esc(cur.topic)}</span>${cur.ai ? '<span class="tag" title="Written by AI. Check the mark scheme makes sense.">AI-written</span>' : cur.own ? '<span class="tag">Yours</span>' : ""}<span class="num marks">[${cur.marks} mark${cur.marks === 1 ? "" : "s"}]</span></div>
-      <div class="qtext">${esc(cur.text)}</div>${last ? `<p class="small muted" style="margin:0">Last time: ${last.got}/${last.of} on ${fmtDate(last.at)}</p>` : ""}`;
+    const last = latestAttempts(P().attempts)[cur.id], band = isBand(cur);
+    const mist = qsrc === "mistakes" && last ? `<p class="small muted" style="margin:0">Redo: you got ${last.got}/${last.of} on ${fmtDate(last.at)}.</p>` : "";
+    const head = `<div class="qmeta"><span class="tag ct" tabindex="0" data-tip="${esc(ctTip(cur.command))}">${esc(cur.command)}</span><span class="muted">${esc(cur.topic)}</span>${cur.ai ? '<span class="tag" title="Written by AI. Check the mark scheme makes sense.">AI-written</span>' : cur.own ? '<span class="tag">Yours</span>' : ""}${band ? '<span class="tag">Long answer</span>' : ""}<span class="num marks">[${cur.marks} mark${cur.marks === 1 ? "" : "s"}]</span></div>
+      <div class="qtext">${ctWrap(esc(cur.text))}</div>${mist || (last ? `<p class="small muted" style="margin:0">Last time: ${last.got}/${last.of} on ${fmtDate(last.at)}</p>` : "")}`;
     if (stage === "answer" || stage === "marking") {
       const marking = stage === "marking", ai = AscentAI.ready();
       $("prQ").innerHTML = `<div class="panel qcard">${head}
-        <textarea id="qAns" placeholder="Work it out here, or on paper and add a photo. Show your method: marks are for steps, not just the answer." ${marking ? "disabled" : ""}></textarea>
+        <textarea id="qAns" class="${band ? "long" : ""}" placeholder="${band ? "Write your answer in full: plan first, then paragraphs. Use the command term." : "Work it out here, or on paper and add a photo. Show your method: marks are for steps, not just the answer."}" ${marking ? "disabled" : ""}></textarea>
         ${cur.photo ? `<div class="qphoto"><img src="${cur.photo.url}" alt="Your working"><button class="x small" type="button" id="qPhotoX" ${marking ? "disabled" : ""}>Remove photo</button></div>` : ""}
         <div class="row"><button class="btn${ai ? " red" : ""}" type="button" id="qShow" ${marking ? "disabled" : ""}>${marking ? "Marking…" : ai ? "Mark it" : "Mark it myself"}</button>
           ${ai && !marking ? `<button class="btn ghost" type="button" id="qSelf">Mark it myself</button>` : ""}
-          <label class="btn ghost" ${marking ? 'aria-disabled="true"' : ""}>${cur.photo ? "Change photo" : "Add photo of working"}<input type="file" id="qPhoto" accept="image/*" hidden ${marking ? "disabled" : ""}></label>
+          ${band ? "" : `<label class="btn ghost" ${marking ? 'aria-disabled="true"' : ""}>${cur.photo ? "Change photo" : "Add photo of working"}<input type="file" id="qPhoto" accept="image/*" hidden ${marking ? "disabled" : ""}></label>`}
           <button class="btn ghost" type="button" id="qSkip" ${marking ? "disabled" : ""}>Skip</button><span class="mksg" id="qMsg"></span></div>
-        ${ai ? "" : `<p class="small muted" style="margin:0">Add a free AI key in Settings → AI and Ascent marks it for you.</p>`}</div>${genHtml()}`;
+        ${ai ? `<div id="qTutor"></div>` : `<p class="small muted" style="margin:0">Add a free AI key in Settings → AI and Ascent marks it for you, and gives hints when you're stuck.</p>`}</div>${genHtml()}`;
       $("qAns").value = cur.answer || "";
-      wireGen();
+      wireGen(); drawTutor();
       if (marking) return;
       const keep = () => { cur.answer = $("qAns").value; };
       $("qAns").oninput = keep;
-      $("qPhoto").onchange = async e => {
+      if ($("qPhoto")) $("qPhoto").onchange = async e => {
         const f = e.target.files[0]; if (!f) return;
         try { keep(); cur.photo = await photoOf(f); drawQuestion(); } catch { Study.msg($("qMsg"), "Couldn't read that image.", true); }
       };
       if ($("qPhotoX")) $("qPhotoX").onclick = () => { keep(); cur.photo = null; drawQuestion(); };
-      $("qSkip").onclick = () => { skip = [...skip.slice(-5), cur.id]; cur = null; drawQuestion(); };
+      $("qSkip").onclick = () => { done(); drawQuestion(); };
       if ($("qSelf")) $("qSelf").onclick = () => { keep(); cur.mk = null; cur.mkErr = ""; stage = "mark"; drawQuestion(); };
       $("qShow").onclick = async () => {
         keep();
         if (!ai) { stage = "mark"; drawQuestion(); return; }
         if (!cur.answer.trim() && !cur.photo) { Study.msg($("qMsg"), "Write an answer or add a photo first.", true); return; }
         const q = cur; stage = "marking"; drawQuestion();
-        try { q.mk = await AscentAI.mark(q, q.answer, { subjectName: subjOf(q.subject).name, images: q.photo ? [q.photo] : [] }); q.mkErr = ""; }
-        catch (e) { q.mk = null; q.mkErr = e.message; }
+        try {
+          const name = subjOf(q.subject).name;
+          q.mk = band ? await AscentAI.markLong(q, q.answer, { subjectName: name }) : await AscentAI.mark(q, q.answer, { subjectName: name, images: q.photo ? [q.photo] : [] });
+          q.mkErr = "";
+        } catch (e) { q.mk = null; q.mkErr = e.message; }
         if (cur !== q) return;                    // moved on while it was marking
         stage = "mark"; drawQuestion();
       };
       return;
     }
     const r = cur.mk;
+    const fb = band ? bandMarkHtml(cur, r) : `${r ? `<div class="aifb"><b>AI marked this ${r.got}/${cur.marks}.</b> ${esc(r.summary)}<div class="small muted">Untick or tick anything you think it got wrong. Your ticks are what's saved.</div></div>`
+          : `<div class="small muted">Tick each mark you earned. M = method, A = answer, R = reasoning.</div>`}
+      ${msHtml(cur, "q", r)}`;
     $("prQ").innerHTML = `<div class="panel qcard">${head}
       ${cur.answer?.trim() ? `<div class="yours"><div class="small muted">Your answer</div>${esc(cur.answer)}</div>` : ""}
       ${cur.photo ? `<div class="qphoto"><img src="${cur.photo.url}" alt="Your working"></div>` : ""}
       ${cur.mkErr ? `<div class="calm">Couldn't mark it with AI: ${esc(cur.mkErr)} Mark it yourself below.</div>` : ""}
-      ${r ? `<div class="aifb"><b>AI marked this ${r.got}/${cur.marks}.</b> ${esc(r.summary)}<div class="small muted">Untick or tick anything you think it got wrong. Your ticks are what's saved.</div></div>`
-          : `<div class="small muted">Tick each mark you earned. M = method, A = answer, R = reasoning.</div>`}
-      ${msHtml(cur, "q", r)}
+      ${fb}
       ${r && r.tip ? `<div class="aitip"><b>Tip</b> ${esc(r.tip)}</div>` : ""}
       <div class="row"><span class="num score-big" id="qScore">0/${cur.marks}</span><button class="btn" type="button" id="qSave">Save and next</button>
         ${r ? `<button class="btn ghost" type="button" id="qRetry">Try it again</button>` : ""}
-        <button class="x small" type="button" id="qFlag">${cur.own ? "Delete this question" : "This question is wrong"}</button></div></div>${genHtml()}`;
-    wireGen();
-    const sum = () => $("prQ").querySelectorAll(".mks input:checked").length;
+        <button class="x small" type="button" id="qFlag">${cur.own ? "Delete this question" : "This question is wrong"}</button></div>
+      ${AscentAI.ready() ? `<div id="qTutor"></div>` : ""}</div>${genHtml()}`;
+    wireGen(); drawTutor();
+    const sum = () => band ? Math.max(0, Math.min(cur.marks, Math.round(+$("qMark").value || 0))) : $("prQ").querySelectorAll(".mks input:checked").length;
     const show = () => $("qScore").textContent = `${sum()}/${cur.marks}`;
-    $("prQ").querySelectorAll(".mks input").forEach(i => i.onchange = show); show();
+    if (band) $("qMark").oninput = show; else $("prQ").querySelectorAll(".mks input").forEach(i => i.onchange = show);
+    show();
     $("qSave").onclick = () => {
-      P().attempts.push({ q: cur.id, got: sum(), of: cur.marks, at: Date.now(), ...(r ? { by: "ai", ai: r.got } : {}) });
+      const got = sum(), ai = r ? (band ? r.mark : r.got) : null;
+      P().attempts.push({ q: cur.id, got, of: cur.marks, at: Date.now(), ...(r ? { by: "ai", ai } : {}) });
       Study.S.activity.practice = Study.S.activity.practice || {}; Study.S.activity.practice[localDateKey(Date.now())] = 1;
-      skip = [...skip.slice(-5), cur.id]; cur = null; Study.save(); Study.render(); drawQuestion();
+      if (got < cur.marks && qsrc !== "mistakes") Study.setStatus("Saved. It's in your mistakes log: it'll come back tomorrow.");
+      done(); Study.save(); Study.render(); drawQuestion();
     };
     if ($("qRetry")) $("qRetry").onclick = () => { cur.mk = null; cur.mkErr = ""; stage = "answer"; drawQuestion(); };
-    $("qFlag").onclick = e => flag(cur, () => { cur = null; drawQuestion(); }, e.target);
+    $("qFlag").onclick = e => flag(cur, () => { queue = queue.filter(id => id !== cur?.id); cur = null; drawQuestion(); }, e.target);
+  }
+  // long answers: the markbands, with the AI's band picked out, and a mark you can change
+  function bandMarkHtml(q, r) {
+    const inBand = b => r && r.band && b.range.replace(/\s/g, "") === r.band.replace(/\s/g, "");
+    const list = (t, xs) => xs && xs.length ? `<div><b>${t}</b><ul>${xs.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+    return `${r ? `<div class="aifb"><b>AI marked this ${r.mark}/${q.marks}${r.band ? ` (band ${esc(r.band)})` : ""}.</b> ${esc(r.why)}${list("What earned marks", r.strengths)}${list("To reach the next band", r.improve)}
+        <div class="small muted">Change the mark if you think it's off. Your mark is what's saved.</div></div>` : `<div class="small muted">Read the bands, decide which fits your answer best, then give it a mark.</div>`}
+      <div class="bands">${q.bands.map(b => `<div class="bandrow ${inBand(b) ? "on" : ""}"><span class="num">${esc(b.range)}</span><span>${esc(b.desc)}</span></div>`).join("")}</div>
+      ${q.points.length ? `<details class="more"><summary>What a strong answer includes</summary><ul class="plain">${q.points.map(p => `<li>${esc(p)}</li>`).join("")}</ul></details>` : ""}
+      <label class="row small">Your mark <input type="number" id="qMark" min="0" max="${q.marks}" value="${r ? r.mark : 0}" style="width:80px"> / ${q.marks}</label>`;
+  }
+  // ---------- the tutor under a question ----------
+  const TUTOR_ASKS = { hint: "Give me a hint.", steps: "Break it down: what steps do I need?", simple: "Explain the idea behind this simply.", why: "Why did I lose the marks I lost?", solve: "Show me the full worked solution." };
+  const TUTOR_LABEL = { hint: "Hint", steps: "Break it down", simple: "Explain it simply", why: "Why did I lose marks?", solve: "Full solution" };
+  const tutorLabel = k => k === "solve" && isBand(cur) ? "Top-band plan" : TUTOR_LABEL[k];
+  let tutorBusy = false;
+  function drawTutor() {
+    const box = $("qTutor"); if (!box || !cur) return;
+    const marked = stage === "mark", chat = cur.chat || [];
+    const chips = marked ? ["why", "solve", "simple"] : ["hint", "steps", "simple"];
+    box.innerHTML = `<div class="tutor">
+      ${chat.length ? `<div class="tmsgs">${chat.map(m => `<div class="tmsg ${m.role === "model" ? "ai" : "me"}">${esc(m.text)}</div>`).join("")}${tutorBusy ? `<div class="tmsg ai muted">Thinking…</div>` : ""}</div>` : ""}
+      <div class="row tchips">${chips.map(k => `<button type="button" class="tchip" data-ask="${k}" ${tutorBusy ? "disabled" : ""}>${tutorLabel(k)}</button>`).join("")}
+        <input id="tAsk" placeholder="${marked ? "Ask about the answer…" : "Stuck? Ask about this question…"}" ${tutorBusy ? "disabled" : ""}><button class="btn ghost sm" type="button" id="tSend" ${tutorBusy ? "disabled" : ""}>Ask</button></div></div>`;
+    const send = async text => {
+      if (!text.trim() || tutorBusy) return;
+      const q = cur, ans = $("qAns") ? $("qAns").value : q.answer;
+      if ($("qAns")) q.answer = ans;
+      q.chat = [...(q.chat || []), { role: "user", text: text.trim() }]; tutorBusy = true; drawTutor();
+      const r = q.mk, marking = !r ? "" : isBand(q) ? `${r.mark}/${q.marks}: ${r.why}` : `${r.got}/${q.marks}. Lost: ${q.points.filter((_, i) => !r.hits[i]).join("; ")}`;
+      try { const reply = await AscentAI.tutor(q, q.chat, { subjectName: subjOf(q.subject).name, stage: stage === "mark" ? "marked" : "answer", answer: ans, marking }); q.chat.push({ role: "model", text: reply.trim() }); }
+      catch (e) { q.chat.push({ role: "model", text: "(Couldn't answer: " + e.message + ")" }); }
+      tutorBusy = false; if (cur === q) drawTutor();
+    };
+    box.querySelectorAll("[data-ask]").forEach(b => b.onclick = () => send(b.dataset.ask === "solve" && isBand(cur) ? "Show me a plan of what a top-band answer would include." : TUTOR_ASKS[b.dataset.ask]));
+    $("tSend").onclick = () => send($("tAsk").value);
+    $("tAsk").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); send($("tAsk").value); } };
+    const m = box.querySelector(".tmsgs"); if (m) m.scrollTop = m.scrollHeight;
   }
   // the mark points as tick boxes; with an AI marking, its marks come ticked, each with its reason
   function msHtml(q, key, r) {
@@ -517,7 +611,7 @@
     $("mkBody").innerHTML = `<div class="exambar"><span><b>${esc(Study.subName(live.subject))} mock</b> <span class="muted">${total} marks${live.ranked ? ", ranked" : ""}</span></span>
       <span class="clock num" id="mkClock"></span><button class="btn" type="button" id="mkFinish">Finish</button><button class="x small" type="button" id="mkQuit">Abandon</button></div>
       <div class="exam">${qs.map((q, i) => `<div class="eq"><div class="qmeta"><b class="num">${i + 1}.</b><span class="muted">${esc(q.topic)}</span><span class="num marks">[${q.marks}]</span></div>
-        <div class="qtext">${esc(q.text)}</div><textarea data-a="${esc(q.id)}" placeholder="Your answer">${esc(live.answers[q.id] || "")}</textarea></div>`).join("")}</div>
+        <div class="qtext">${ctWrap(esc(q.text))}</div><textarea data-a="${esc(q.id)}" placeholder="Your answer">${esc(live.answers[q.id] || "")}</textarea></div>`).join("")}</div>
       <div class="row"><button class="btn" type="button" id="mkFinish2">Finish and mark</button></div>`;
     $("mkBody").querySelectorAll("[data-a]").forEach(t => t.oninput = () => { live.answers[t.dataset.a] = t.value; Study.save(); });
     const finish = () => { live.stage = "mark"; live.used = Math.round((Math.min(Date.now(), live.end + 60 * 60000) - live.start) / 60000); clearInterval(tick); Study.save(); drawMock(); scrollTo(0, 0); };
@@ -537,7 +631,7 @@
     $("mkBody").innerHTML = `<div class="panel" style="display:grid;gap:18px">
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">Mark your paper</h2><span class="small muted">Took ${live.used} of ${live.minutes} minutes${over ? ", over time" : ""}</span></div>
       ${qs.map((q, i) => `<div class="eq"><div class="qmeta"><b class="num">${i + 1}.</b><span class="muted">${esc(q.topic)}</span><span class="num marks">[${q.marks}]</span></div>
-        <div class="qtext">${esc(q.text)}</div>${live.answers[q.id]?.trim() ? `<div class="yours">${esc(live.answers[q.id])}</div>` : `<div class="small muted">No answer written here.</div>`}
+        <div class="qtext">${ctWrap(esc(q.text))}</div>${live.answers[q.id]?.trim() ? `<div class="yours">${esc(live.answers[q.id])}</div>` : `<div class="small muted">No answer written here.</div>`}
         ${msHtml(q, q.id, live.ai?.[q.id])}${live.ai?.[q.id]?.tip ? `<div class="aitip"><b>Tip</b> ${esc(live.ai[q.id].tip)}</div>` : ""}<button class="x small" type="button" data-fl="${esc(q.id)}">This question is wrong</button></div>`).join("")}
       ${AscentAI.ready() ? `<div class="row"><button class="btn" type="button" id="mkAi">${live.ai ? "Mark the rest with AI" : "Mark it with AI"}</button><span class="mksg" id="mkAiMsg">${live.ai ? "AI marks are ticked. Change any you disagree with." : ""}</span></div>` : ""}
       <div class="row"><span class="num score-big" id="mkScore"></span>
@@ -586,16 +680,56 @@
   }
 
   // ---------- key points ----------
-  const points = () => keyPointsFor(KEY_POINTS, P().points, subject, topic);
+  // what Blurt, Feynman and Teach check against: your own list, else the topic's learning
+  // objectives (written once by AI), else Ascent's built-in key points
+  const objectivesOf = (sid, t) => (P().objectives || {})[sid + "|" + t] || [];
+  const points = () => {
+    if ((P().points || {})[subject + "|" + topic]?.length) return keyPointsFor(KEY_POINTS, P().points, subject, topic);
+    const o = objectivesOf(subject, topic);
+    return o.length ? objectivePoints(o) : keyPointsFor(KEY_POINTS, P().points, subject, topic);
+  };
+  // remember which points a blurt, explanation or teaching session showed you know
+  function markCovered(pts, hits) {
+    const k = subject + "|" + topic, c = (P().covered = P().covered || {});
+    c[k] = c[k] || {};
+    pts.forEach(([, p], i) => { if (hits[i]) c[k][p] = Date.now(); });
+  }
+  // the learning objectives list in the "Learning objectives" panel
+  let objBusy = false;
+  function drawObjectives() {
+    const list = objectivesOf(subject, topic), cov = (P().covered || {})[subject + "|" + topic] || {};
+    const subs = [...new Set(list.map(o => o.sub || ""))];
+    const custom = (P().points || {})[subject + "|" + topic]?.length;
+    $("objList").innerHTML = list.length
+      ? `<div class="small muted" style="margin-bottom:6px">${objectiveCoverage(list, cov).done} of ${list.length} shown in a blurt, explanation or teaching session${custom ? ". Your own key points below are used for checking instead." : "."}</div>` +
+        subs.map(sn => `${sn ? `<div class="objsub">${esc(sn)}</div>` : ""}<ul class="objs">${list.filter(o => (o.sub || "") === sn).map(o => `<li class="${cov[o.text] ? "done" : ""}"><b>${esc(o.cue)}</b> ${esc(o.text)}</li>`).join("")}</ul>`).join("")
+      : `<div class="small muted">No learning objectives for ${esc(topic)} yet.${AscentAI.ready() ? "" : " Add an AI key in Settings → AI to write them."}</div>`;
+    $("objGen").textContent = objBusy ? "Writing…" : list.length ? "✦ Rewrite with AI" : "✦ Write learning objectives with AI";
+    $("objGen").disabled = objBusy;
+    $("objGen").hidden = !AscentAI.ready();
+  }
+  async function genObjectives(then) {
+    if (!AscentAI.ready()) { Study.msg($("objMsg"), "Add a free Gemini key in Settings → AI first.", true); return false; }
+    const sid = subject, t = topic, s = subjOf(sid);
+    objBusy = true; drawObjectives();
+    try {
+      const list = await AscentAI.objectives({ subjectName: s.name, level: s.level, topic: t, subtopics: subsOf(sid, t).map(x => x[0]) });
+      P().objectives = P().objectives || {}; P().objectives[sid + "|" + t] = list; Study.save();
+      objBusy = false; frame(); Study.msg($("objMsg"), `${list.length} objectives for ${t}. Check they match what your teacher covers.`);
+      if (then) then();
+      return true;
+    } catch (e) { objBusy = false; drawObjectives(); Study.msg($("objMsg"), e.message, true); return false; }
+  }
+  $("objGen").addEventListener("click", () => genObjectives(() => body()));
   $("ptSave").addEventListener("click", () => {
     const list = parsePointLines($("ptText").value);
     if (!list.length) { Study.msg($("ptMsg"), "Write at least one key point, or use the built-in list.", true); return; }
     P().points[subject + "|" + topic] = list; Study.save(); Study.msg($("ptMsg"), `Saved ${list.length} key points for ${topic}.`); body();
   });
-  $("ptReset").addEventListener("click", () => { delete P().points[subject + "|" + topic]; Study.save(); frame(); Study.msg($("ptMsg"), "Back to the built-in list."); body(); });
+  $("ptReset").addEventListener("click", () => { delete P().points[subject + "|" + topic]; Study.save(); frame(); Study.msg($("ptMsg"), "Back to the learning objectives or built-in list."); body(); });
   // The check after a blurt or an explanation: Ascent's guess at what you covered, which you correct.
   function checkHtml(pts, hits) {
-    if (!pts.length) return `<div class="calm">No key points for ${esc(topic)} yet, so there's nothing to check against. Add them in "Key points for this topic" below: from your notes, the syllabus or a past mark scheme.</div>`;
+    if (!pts.length) return `<div class="calm">No learning objectives or key points for ${esc(topic)} yet, so there's nothing to check against. ${AscentAI.ready() ? `Open "Learning objectives and key points" below and have AI write them, or add your own.` : `Add them in "Learning objectives and key points" below: from your notes, the syllabus or a past mark scheme.`}</div>`;
     return `<div class="small muted">Ascent ticked what it thinks you covered. Untick anything you only half got, and tick anything it missed.</div>
       <div class="mks kp">${pts.map(([c, p], i) => `<label><input type="checkbox" data-kp="${i}" ${hits[i] ? "checked" : ""}><span><b>${esc(c)}</b>${c === p ? "" : ": " + esc(p)}</span></label>`).join("")}</div>`;
   }
@@ -616,6 +750,19 @@
       st.hits = r.hits; st.ai = r;
     } catch (e) { st.aiErr = e.message; }
     st.aiBusy = false; redraw(st);
+  }
+  // "Practise these gaps": AI writes questions on exactly what a blurt, explanation or teaching
+  // session missed, and they come up next in Questions
+  function missedOf(pts, hits, ai) {
+    return [...pts.filter((_, i) => !hits[i]).map(([c, p]) => c === p ? c : `${c}: ${p}`), ...((ai && ai.wrong) || []).map(w => "Misconception to fix: " + w)].slice(0, 8);
+  }
+  const gapBtn = () => AscentAI.ready() ? `<button class="btn" type="button" data-gaps>✦ Practise these gaps</button>` : "";
+  async function practiseGaps(btn, pts, hits, ai) {
+    const missed = missedOf(pts, hits, ai);
+    if (!missed.length) { Study.setStatus("Nothing missed: no gaps to practise."); return; }
+    btn.disabled = true; btn.textContent = "Writing questions on your gaps…";
+    try { const ids = await writeQuestions(subject, topic, kindsFor(subject)[0], 3, missed); queue = ids; go("questions", topic); Study.setStatus(`${ids.length} questions on what you missed.`); }
+    catch (e) { btn.disabled = false; btn.textContent = "✦ Practise these gaps"; Study.setStatus(e.message, true); }
   }
   // a mind map as an indented outline, so the AI sees which idea hangs off which
   function mapText(nodes) {
@@ -670,7 +817,7 @@
     $("blBody").innerHTML = `<div class="panel" style="display:grid;gap:14px">
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(topic)}: how much came back?</h2><span class="num score-big" id="blScore"></span></div>
       <div id="blMap"></div>${aiCheckHtml(bl)}${checkHtml(pts, bl.hits)}
-      <div class="row">${saved ? "" : `<button class="btn" type="button" id="blSave">Save blurt</button>`}<button class="btn ghost" type="button" id="blCards">Make flashcards from what I missed</button>
+      <div class="row">${saved ? "" : `<button class="btn" type="button" id="blSave">Save blurt</button>`}${gapBtn()}<button class="btn ghost" type="button" id="blCards">Make flashcards from what I missed</button>
         <button class="btn ghost" type="button" id="blNew">Blurt again</button><span class="mksg" id="blMsg"></span></div></div>`;
     mindMap($("blMap"), bl.nodes, false);
     const score = () => { const h = readHits($("blBody")); $("blScore").textContent = pts.length ? `${h.filter(Boolean).length} of ${pts.length}` : ""; return h; };
@@ -678,8 +825,10 @@
     if ($("blSave")) $("blSave").onclick = () => {
       const h = score();
       P().blurts.push({ id: Study.uid(), at: bl.start, subject, topic, nodes: bl.nodes, hit: h.filter(Boolean).length, total: pts.length, used: bl.used });
+      markCovered(pts, h);
       bl.saved = true; Study.save(); drawBlurt(); drawPast();
     };
+    const bg = $("blBody").querySelector("[data-gaps]"); if (bg) bg.onclick = () => practiseGaps(bg, pts, score(), bl.ai);
     $("blCards").onclick = () => { const n = cardsFromMissed(pts, score()); Study.msg($("blMsg"), n ? `Added ${n} card${n === 1 ? "" : "s"} to Review.` : "Nothing new to add.", !n); };
     $("blNew").onclick = () => { bl = null; drawBlurt(); };
   }
@@ -805,21 +954,281 @@
       <div><h3>Is it simple enough?</h3><ul class="plain">${plain.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
       <div><h3>Did you cover the key ideas?</h3>${aiCheckHtml(fy)}${checkHtml(pts, fy.hits)}</div>
       <div class="row"><button class="btn ghost" type="button" id="fyEdit">Rewrite it simpler</button>${fy.saved ? "" : `<button class="btn" type="button" id="fySave">Save explanation</button>`}
-        <button class="btn ghost" type="button" id="fyCards">Make flashcards from the gaps</button><span class="mksg" id="fyMsg"></span></div></div>`;
+        ${gapBtn()}<button class="btn ghost" type="button" id="fyCards">Make flashcards from the gaps</button><span class="mksg" id="fyMsg"></span></div></div>`;
     const score = () => { const h = readHits($("fyBody")); $("fyScore").textContent = pts.length ? `${h.filter(Boolean).length} of ${pts.length}` : ""; return h; };
     $("fyBody").querySelectorAll("[data-kp]").forEach(i => i.onchange = score); score();
     $("fyEdit").onclick = () => { fy.stage = "write"; fy.saved = false; drawFeynman(); };
     if ($("fySave")) $("fySave").onclick = () => {
       const h = score();
       P().feynman.push({ id: Study.uid(), at: Date.now(), subject, topic, text: fy.text, hit: h.filter(Boolean).length, total: pts.length });
+      markCovered(pts, h);
       fy.saved = true; Study.save(); drawFeynman(); drawPast();
     };
+    const fg = $("fyBody").querySelector("[data-gaps]"); if (fg) fg.onclick = () => practiseGaps(fg, pts, score(), fy.ai);
     $("fyCards").onclick = () => { const n = cardsFromMissed(pts, score()); Study.msg($("fyMsg"), n ? `Added ${n} card${n === 1 ? "" : "s"} to Review.` : "Nothing new to add.", !n); };
+  }
+
+  // ---------- teach it: the Feynman technique as a conversation ----------
+  // An AI student asks about one learning objective at a time and pushes back on vague answers.
+  // Objectives you explain clearly are ticked; the rest become gaps to practise.
+  let tc = null;
+  function drawTeach() {
+    lock();
+    const box = $("tcBody");
+    if (!topic) { box.innerHTML = `<div class="calm">Pick a topic to teach.</div>`; return; }
+    if (!AscentAI.ready()) { box.innerHTML = `<div class="calm">Teach it needs a free AI key: add one in Settings → AI. Until then, Explain it simply works without one.</div>`; return; }
+    if (tc && (tc.topic !== topic || tc.subject !== subject) && !(tc.stage === "chat" && tc.msgs.length > 1)) tc = null;
+    if (!tc) {
+      const pts = points();
+      if (!pts.length) {
+        box.innerHTML = `<div class="calm">There are no learning objectives for ${esc(topic)} yet, so there's nothing to teach towards. <button class="btn sm" type="button" id="tcObj">✦ Write them with AI</button></div>`;
+        $("tcObj").onclick = () => { $("tcObj").disabled = true; $("tcObj").textContent = "Writing…"; genObjectives(() => drawTeach()); };
+        return;
+      }
+      box.innerHTML = `<div class="panel" style="display:grid;gap:12px"><h2 style="margin:0">Teach ${esc(topic)}</h2>
+        <p style="margin:0">A student who knows nothing about ${esc(topic)} will ask you questions, one learning objective at a time (${pts.length} in all). Explain in your own words, with examples. When you're vague, they'll say they're confused. Stop whenever you like: what you covered still counts.</p>
+        <div class="row"><button class="btn red" type="button" id="tcStart">Start teaching</button></div></div>`;
+      $("tcStart").onclick = () => { tc = { stage: "chat", subject, topic, pts, msgs: [], covered: [], cur: 0, start: Date.now() }; teachTurn(); };
+      return;
+    }
+    const st = tc, pts = st.pts;
+    if (st.stage === "chat") {
+      const shown = st.msgs.filter(m => !m.hidden);
+      box.innerHTML = `<div class="teach">
+        <div class="panel tchat">
+          <div class="tmsgs big" id="tcMsgs">${shown.map(m => `<div class="tmsg ${m.role === "model" ? "ai" : "me"}">${esc(m.text)}${m.rating ? `<span class="rate-${m.rating}">${{ great: "Clear", good: "OK", unclear: "Unclear", wrong: "Not right" }[m.rating]}</span>` : ""}</div>`).join("")}
+            ${st.busy ? `<div class="tmsg ai muted">…</div>` : ""}${st.err ? `<div class="calm">Couldn't get a reply: ${esc(st.err)} <button class="x" type="button" id="tcRetry">Try again</button></div>` : ""}</div>
+          ${st.ended ? `<div class="aifb">That's every objective covered${st.covered.length < pts.length ? " that the student could get from you" : ""}. Finish to see how it went.</div>` : ""}
+          <textarea id="tcText" placeholder="Explain…" ${st.busy || st.ended ? "disabled" : ""}></textarea>
+          <div class="row"><button class="btn${st.ended ? "" : " red"}" type="button" id="tcSend" ${st.busy || st.ended ? "disabled" : ""}>Send</button><span class="small muted">Return sends, Shift+Return for a new line</span>
+            <span style="flex:1"></span><button class="btn${st.ended ? " red" : " ghost"}" type="button" id="tcEnd" ${st.busy ? "disabled" : ""}>Finish</button></div>
+        </div>
+        <div class="panel tobjs"><div class="small muted">Objectives · ${st.covered.length} of ${pts.length}</div>
+          <ol>${pts.map(([c], i) => `<li class="${st.covered.includes(i) ? "done" : i === st.cur ? "now" : ""}">${esc(c)}</li>`).join("")}</ol></div>
+      </div>`;
+      const m = $("tcMsgs"); m.scrollTop = m.scrollHeight;
+      const send = () => { const t = $("tcText").value.trim(); if (!t || st.busy) return; st.msgs.push({ role: "user", text: t }); teachTurn(); };
+      $("tcSend").onclick = send;
+      $("tcText").onkeydown = e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } };
+      if (!st.busy && !st.ended) $("tcText").focus();
+      if ($("tcRetry")) $("tcRetry").onclick = () => { st.err = ""; teachTurn(); };
+      $("tcEnd").onclick = () => {
+        const hits = pts.map((_, i) => st.covered.includes(i));
+        st.stage = "done"; st.hits = hits;
+        if (st.msgs.some(x => x.role === "user" && !x.hidden)) {
+          P().teach = P().teach || [];
+          P().teach.push({ id: Study.uid(), at: st.start, subject: st.subject, topic: st.topic, hit: hits.filter(Boolean).length, total: pts.length, turns: st.msgs.filter(x => x.role === "user" && !x.hidden).length });
+          markCovered(pts, hits); Study.save(); Study.render();
+        }
+        drawTeach(); drawPast();
+      };
+      return;
+    }
+    // done: what you taught, what you didn't
+    const hits = st.hits, missed = pts.filter((_, i) => !hits[i]);
+    box.innerHTML = `<div class="panel" style="display:grid;gap:14px">
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(st.topic)}: what you taught</h2><span class="num score-big">${hits.filter(Boolean).length} of ${pts.length}</span></div>
+      <div class="mks kp">${pts.map(([c, p], i) => `<label class="${hits[i] ? "" : "ai-no"}"><input type="checkbox" disabled ${hits[i] ? "checked" : ""}><span><b>${esc(c)}</b>${c === p ? "" : ": " + esc(p)}</span></label>`).join("")}</div>
+      <div class="row">${missed.length ? gapBtn() : ""}${missed.length ? `<button class="btn ghost" type="button" id="tcCards">Make flashcards from the gaps</button>` : ""}<button class="btn ghost" type="button" id="tcNew">Teach again</button><span class="mksg" id="tcMsg"></span></div></div>`;
+    const g = box.querySelector("[data-gaps]"); if (g) g.onclick = () => practiseGaps(g, pts, hits, null);
+    if ($("tcCards")) $("tcCards").onclick = () => { const n = cardsFromMissed(pts, hits); Study.msg($("tcMsg"), n ? `Added ${n} card${n === 1 ? "" : "s"} to Review.` : "Nothing new to add.", !n); };
+    $("tcNew").onclick = () => { tc = null; drawTeach(); };
+  }
+  async function teachTurn() {
+    const st = tc;
+    if (!st.msgs.length) st.msgs.push({ role: "user", text: `I'm ready to teach you about ${st.topic}. Ask me your first question.`, hidden: true });
+    st.busy = true; st.err = ""; drawTeach();
+    try {
+      const r = await AscentAI.teach({ subjectName: subjOf(st.subject).name, topic: st.topic, points: st.pts, current: st.cur }, st.msgs.map(m => ({ role: m.role, text: m.text })));
+      const me = [...st.msgs].reverse().find(m => m.role === "user" && !m.hidden);
+      if (me && !me.rating) me.rating = r.rating;
+      st.covered = [...new Set([...st.covered, ...r.covered])];
+      const left = st.pts.map((_, i) => i).filter(i => !st.covered.includes(i));
+      st.cur = r.next !== null && !st.covered.includes(r.next) ? r.next : left[0] ?? st.cur;
+      st.msgs.push({ role: "model", text: r.reply });
+      if (r.done || !left.length) st.ended = true;
+    } catch (e) { st.err = e.message; }
+    st.busy = false;
+    if (tc === st && mode === "teach") drawTeach();
+  }
+
+  // ---------- past papers ----------
+  // Each paper: { id, subject, title, url, msUrl, res, added, results: [{ at, score, max, minutes, ranked, rows }] }.
+  // Scoring question by question (with topics) feeds Topics and progress for just those topics.
+  const PAPER_TYPES = ["Paper 1", "Paper 1A", "Paper 1B", "Paper 2", "Paper 3"];
+  let ppSel = null, ppRows = null, ppByQ = true;
+  function drawPapers() {
+    const box = $("ppBody"); P().papers = P().papers || [];
+    if (ppSel) { const p = P().papers.find(x => x.id === ppSel); if (p) return drawPaperScore(p); ppSel = null; }
+    const list = P().papers.filter(p => p.subject === subject).sort((a, b) => String(b.title).localeCompare(String(a.title), undefined, { numeric: true }));
+    const res = Study.S.resources.filter(r => r.subject === subject);
+    const linked = new Set(list.map(p => p.res).filter(Boolean));
+    const unl = res.filter(r => r.kind === "paper" && !linked.has(r.id));
+    const msRes = res.filter(r => r.kind === "markscheme");
+    const lastOf = p => (p.results || []).slice(-1)[0];
+    box.innerHTML = `
+      ${list.length ? `<div class="panel" style="padding:6px 14px"><table class="tbl pp"><tbody>${list.map(p => { const l = lastOf(p); return `<tr>
+        <td><b>${esc(p.title)}</b></td>
+        <td class="small">${p.url ? `<a href="${esc(p.url)}" target="_blank">Paper</a>` : ""}${p.msUrl ? ` · <a href="${esc(p.msUrl)}" target="_blank">Mark scheme</a>` : ""}</td>
+        <td class="num">${l ? `${l.score}/${l.max} <span class="small muted">${Math.round(100 * l.score / l.max)}%, ${fmtDate(l.at)}</span>` : `<span class="small muted">Not done</span>`}</td>
+        <td><button class="btn ghost sm" type="button" data-score="${esc(p.id)}">${l ? "Score again" : "Score it"}</button> <button class="x small" type="button" data-del="${esc(p.id)}">Remove</button></td></tr>`; }).join("")}</tbody></table></div>`
+        : `<div class="calm">No papers yet. Add the ones from your Classroom and ManageBac files below, or any paper by name.</div>`}
+      ${unl.length ? `<div class="panel" style="margin-top:14px"><h3 style="margin-top:0">From your files</h3><div class="ppsug">${unl.slice(0, 20).map(r => `<div class="row"><span style="flex:1">${esc(r.title)}</span><button class="btn ghost sm" type="button" data-add="${esc(r.id)}">Add</button></div>`).join("")}</div>
+        ${unl.length > 1 ? `<button class="x small" type="button" id="ppAll">Add all ${unl.length}</button>` : ""}</div>` : ""}
+      <details class="panel" style="margin-top:14px"><summary style="cursor:pointer;font-weight:600">Add a paper by hand</summary>
+        <div class="grid2" style="margin-top:10px">
+          <label class="f">Session<input id="ppSess" placeholder="May 2025 TZ1"></label>
+          <label class="f">Paper<select id="ppType">${PAPER_TYPES.map(t => `<option>${t}</option>`).join("")}</select></label>
+          <label class="f">Level<select id="ppLvl"><option${subjOf(subject).level === "HL" ? " selected" : ""}>HL</option><option${subjOf(subject).level === "SL" ? " selected" : ""}>SL</option></select></label>
+          <label class="f">Link to the paper (optional)<input id="ppUrl" placeholder="https://…"></label>
+          <label class="f">Mark scheme<select id="ppMs"><option value="">None</option>${msRes.map(r => `<option value="${esc(r.url)}">${esc(r.title)}</option>`).join("")}<option value="other">Paste a link…</option></select></label>
+          <label class="f" id="ppMsUrlW" hidden>Mark scheme link<input id="ppMsUrl" placeholder="https://…"></label>
+        </div>
+        <div class="row" style="margin-top:8px"><button class="btn" type="button" id="ppAdd">Add paper</button><span class="msg" id="ppMsg"></span></div></details>`;
+    const fromRes = r => ({ id: Study.uid(), subject, title: r.title, url: r.url, msUrl: r.markscheme || "", res: r.id, added: Date.now(), results: [] });
+    box.querySelectorAll("[data-add]").forEach(b => b.onclick = () => { const r = res.find(x => x.id === b.dataset.add); P().papers.push(fromRes(r)); Study.save(); drawPapers(); });
+    if ($("ppAll")) $("ppAll").onclick = () => { unl.forEach(r => P().papers.push(fromRes(r))); Study.save(); drawPapers(); };
+    box.querySelectorAll("[data-score]").forEach(b => b.onclick = () => { ppSel = b.dataset.score; ppRows = null; drawPapers(); scrollTo(0, 0); });
+    box.querySelectorAll("[data-del]").forEach(b => b.onclick = () => {
+      if (!b.dataset.armed) { b.dataset.armed = 1; b.textContent = "Remove? Click again"; return; }
+      P().papers = P().papers.filter(x => x.id !== b.dataset.del); Study.save(); drawPapers();
+    });
+    $("ppMs").onchange = () => $("ppMsUrlW").hidden = $("ppMs").value !== "other";
+    $("ppAdd").onclick = () => {
+      const sess = $("ppSess").value.trim();
+      if (!sess) { Study.msg($("ppMsg"), "Write the session, like May 2025 TZ1.", true); return; }
+      let url = $("ppUrl").value.trim(); const ms = $("ppMs").value === "other" ? $("ppMsUrl").value.trim() : $("ppMs").value;
+      if (url && !/^https?:\/\//i.test(url)) url = "https://" + url;
+      P().papers.push({ id: Study.uid(), subject, title: `${sess} ${$("ppType").value} ${$("ppLvl").value}`, url, msUrl: ms, res: "", added: Date.now(), results: [] });
+      Study.save(); drawPapers();
+    };
+  }
+  function drawPaperScore(p) {
+    const box = $("ppBody"), names = topicsOf(subject), last = (p.results || []).slice(-1)[0];
+    if (!ppRows) ppRows = last && last.rows ? JSON.parse(JSON.stringify(last.rows)) : Array.from({ length: 6 }, (_, i) => ({ n: String(i + 1), topic: "", got: "", of: "" }));
+    const topicSel = (v, i) => `<select data-r="${i}" data-k="topic"><option value="">Topic…</option>${names.map(t => `<option ${t === v ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>`;
+    box.innerHTML = `<div class="panel" style="display:grid;gap:14px">
+      <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(p.title)}</h2><button class="x" type="button" id="ppBack">← All papers</button></div>
+      <div class="row small">${p.url ? `<a href="${esc(p.url)}" target="_blank">Open the paper</a>` : ""}${p.msUrl ? `<a href="${esc(p.msUrl)}" target="_blank">Open the mark scheme</a>` : ""}<span class="muted">Sit it under exam conditions first, then mark it with the mark scheme.</span></div>
+      <div class="seg" id="ppMode"><button type="button" data-m="q" aria-pressed="${ppByQ}">Question by question</button><button type="button" data-m="t" aria-pressed="${!ppByQ}">Just the total</button></div>
+      ${ppByQ ? `<div class="small muted">One row per question (or part). Pick its topic so your results show up in Topics and progress.</div>
+        <table class="tbl pprows"><thead><tr><th>Question</th><th>Topic</th><th>Marks</th><th>Out of</th></tr></thead><tbody>${ppRows.map((r, i) => `<tr><td><input data-r="${i}" data-k="n" value="${esc(r.n)}" style="width:70px"></td><td>${topicSel(r.topic, i)}</td>
+          <td><input type="number" min="0" data-r="${i}" data-k="got" value="${esc(r.got)}" style="width:70px"></td><td><input type="number" min="1" data-r="${i}" data-k="of" value="${esc(r.of)}" style="width:70px"></td></tr>`).join("")}</tbody></table>
+        <div class="row"><button class="x small" type="button" id="ppRow">+ Add a row</button><button class="x small" type="button" id="ppRow5">+ 5 rows</button></div>`
+      : `<div class="row"><label class="f">Score<input type="number" id="ppGot" min="0" style="width:100px"></label><label class="f">Out of<input type="number" id="ppOf" min="1" style="width:100px"></label></div>
+        <div><div class="small muted">Topics on the paper</div><div class="row ppt">${names.map(t => `<label class="small"><input type="checkbox" value="${esc(t)}"> ${esc(t)}</label>`).join("")}</div></div>`}
+      <div class="row"><label class="f">Minutes taken<input type="number" id="ppMin" min="1" style="width:100px"></label>
+        <label class="row small"><input type="checkbox" id="ppRanked" checked> Ranked (sat under exam conditions)</label></div>
+      <div class="row"><span class="num score-big" id="ppScore"></span><button class="btn red" type="button" id="ppLog">Log this paper</button><span class="msg" id="ppMsg2"></span></div></div>
+      ${(p.results || []).length ? `<h2 style="margin-top:26px">Earlier attempts</h2><div class="panel" style="padding:6px 14px"><table class="tbl"><tbody>${p.results.slice().reverse().map(x => `<tr><td class="num small">${fmtDate(x.at)}</td><td class="num">${x.score}/${x.max} <span class="small muted">${Math.round(100 * x.score / x.max)}%</span></td><td class="small muted">${x.rows ? topicBreak(x.rows) : ""}</td></tr>`).join("")}</tbody></table></div>` : ""}`;
+    const tally = () => {
+      if (!ppByQ) return { got: +$("ppGot").value || 0, of: +$("ppOf").value || 0 };
+      const rows = ppRows.filter(r => r.of !== "" && +r.of > 0);
+      return { got: rows.reduce((a, r) => a + Math.min(+r.got || 0, +r.of), 0), of: rows.reduce((a, r) => a + +r.of, 0) };
+    };
+    const show = () => { const t = tally(); $("ppScore").textContent = t.of ? `${t.got}/${t.of}, ${Math.round(100 * t.got / t.of)}%` : ""; };
+    box.querySelectorAll("[data-r]").forEach(el => el.oninput = el.onchange = () => { ppRows[+el.dataset.r][el.dataset.k] = el.value; show(); });
+    if ($("ppGot")) { $("ppGot").oninput = show; $("ppOf").oninput = show; }
+    show();
+    $("ppMode").onclick = e => { const b = e.target.closest("[data-m]"); if (b) { ppByQ = b.dataset.m === "q"; drawPaperScore(p); } };
+    $("ppBack").onclick = () => { ppSel = null; drawPapers(); };
+    const add = n => { const k = ppRows.length; for (let i = 0; i < n; i++) ppRows.push({ n: String(k + i + 1), topic: "", got: "", of: "" }); drawPaperScore(p); };
+    if ($("ppRow")) { $("ppRow").onclick = () => add(1); $("ppRow5").onclick = () => add(5); }
+    $("ppLog").onclick = () => {
+      const t = tally();
+      if (!t.of) { Study.msg($("ppMsg2"), ppByQ ? "Fill in the marks for at least one question." : "Fill in the score and what it's out of.", true); return; }
+      if (t.got > t.of) { Study.msg($("ppMsg2"), "The score is more than the total.", true); return; }
+      const rows = ppByQ ? ppRows.filter(r => r.of !== "" && +r.of > 0).map(r => ({ n: r.n, topic: r.topic, got: Math.min(+r.got || 0, +r.of), of: +r.of })) : null;
+      const topicScores = {};
+      if (rows) for (const r of rows) if (r.topic) { topicScores[r.topic] = topicScores[r.topic] || [0, 0]; topicScores[r.topic][0] += r.got; topicScores[r.topic][1] += r.of; }
+      const topics = rows ? Object.keys(topicScores) : [...box.querySelectorAll(".ppt input:checked")].map(i => i.value);
+      const ranked = $("ppRanked").checked, minutes = parseInt($("ppMin").value) || null, now = Date.now();
+      const s = Study.logSession({ subject, kind: ranked ? "ranked" : "unrated", source: "Past paper: " + p.title, score: t.got, max: t.of, markedBy: "self", minutes, topics, ...(rows && topics.length ? { topicScores } : {}), at: now, paper: p.id });
+      p.results = p.results || []; p.results.push({ at: now, score: t.got, max: t.of, minutes, ranked, rows, session: s.id }); p.done = true;
+      Study.save(); ppSel = null; ppRows = null; drawPapers();
+      Study.setStatus(`Logged ${Math.round(100 * t.got / t.of)}% on ${p.title}${ranked ? ", ranked" : ""}.`);
+    };
+  }
+  function topicBreak(rows) {
+    const by = {};
+    for (const r of rows) if (r.topic) { by[r.topic] = by[r.topic] || [0, 0]; by[r.topic][0] += r.got; by[r.topic][1] += r.of; }
+    return Object.entries(by).sort((a, b) => a[1][0] / a[1][1] - b[1][0] / b[1][1]).map(([t, [g, o]]) => `${esc(t)} ${Math.round(100 * g / o)}%`).join(" · ");
+  }
+
+  // ---------- coursework feedback: IA, EE, TOK ----------
+  let cw = null, cwBusy = false, cwView = null;
+  const CW_STAGES = ["Early draft or outline", "Full draft", "Final check before submitting"];
+  function drawCoursework() {
+    const box = $("cwBody"), s = subjOf(subject); P().coursework = P().coursework || [];
+    const types = [`IA: ${s.name}`, "Extended Essay", "TOK essay", "TOK exhibition"];
+    cw = cw || { type: types[0], title: "", stage: CW_STAGES[1], criteria: "", text: "", file: null };
+    if (!types.includes(cw.type) && cw.type.startsWith("IA")) cw.type = types[0];
+    const past = P().coursework.slice().reverse();
+    if (cwView) { const r = P().coursework.find(x => x.id === cwView); if (r) return drawCwReport(r); cwView = null; }
+    if (!AscentAI.ready()) { box.innerHTML = `<div class="calm">Coursework feedback needs a free AI key: add one in Settings → AI.</div>${cwPastHtml(past)}`; wireCwPast(); return; }
+    box.innerHTML = `<div class="panel" style="display:grid;gap:12px">
+      <div class="grid2">
+        <label class="f">What it is<select id="cwType">${types.map(t => `<option ${t === cw.type ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
+        <label class="f">How far along<select id="cwStage">${CW_STAGES.map(t => `<option ${t === cw.stage ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      </div>
+      <label class="f">Title or research question<input id="cwTitle" value="${esc(cw.title)}" placeholder="To what extent…"></label>
+      <div class="row"><label class="btn ghost">${cw.file ? "Change file" : "Upload PDF"}<input type="file" id="cwFile" accept="application/pdf,.pdf,.txt,image/*" hidden></label>
+        ${cw.file ? `<span class="small">${esc(cw.file.name)} <button class="x small" type="button" id="cwFileX">Remove</button></span>` : `<span class="small muted">Word or Google Doc? Download it as a PDF first. Or paste the text below.</span>`}</div>
+      ${cw.file ? "" : `<textarea id="cwText" class="long" placeholder="Paste your draft here…">${esc(cw.text)}</textarea>`}
+      <details class="more"><summary>Paste the official criteria (recommended)</summary>
+        <p class="small muted">From your subject guide or what your teacher gave you. Without them, the AI uses the criteria it knows, which may be out of date for your syllabus.</p>
+        <textarea id="cwCrit" placeholder="Criterion A: … (0–6)…">${esc(cw.criteria)}</textarea></details>
+      <p class="small muted" style="margin:0">On the free tier, Google may use what you send to improve its models. Only send a draft you're happy for that to happen to. The feedback is advice: it doesn't rewrite your work, and an AI's marks are a rough guide, not a prediction.</p>
+      <div class="row"><button class="btn red" type="button" id="cwGo" ${cwBusy ? "disabled" : ""}>${cwBusy ? "Reading your draft… (up to a minute)" : "Get feedback"}</button><span class="msg" id="cwMsg"></span></div></div>
+      ${cwPastHtml(past)}`;
+    const keep = () => { cw.type = $("cwType").value; cw.stage = $("cwStage").value; cw.title = $("cwTitle").value; cw.criteria = $("cwCrit").value; if ($("cwText")) cw.text = $("cwText").value; };
+    ["cwType", "cwStage", "cwTitle", "cwCrit", "cwText"].forEach(id => { if ($(id)) $(id).oninput = $(id).onchange = keep; });
+    $("cwFile").onchange = async e => {
+      const f = e.target.files[0]; if (!f) return; keep();
+      if (f.size > 15e6) { Study.msg($("cwMsg"), "That file is over 15 MB. Try a smaller PDF (without big images).", true); return; }
+      if (/\.txt$/i.test(f.name) || f.type === "text/plain") { cw.text = await f.text(); cw.file = null; drawCoursework(); return; }
+      const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(f); });
+      cw.file = { name: f.name, type: f.type || "application/pdf", data: String(url).split(",")[1] }; drawCoursework();
+    };
+    if ($("cwFileX")) $("cwFileX").onclick = () => { keep(); cw.file = null; drawCoursework(); };
+    $("cwGo").onclick = async () => {
+      keep();
+      if (!cw.file && cw.text.trim().split(/\s+/).length < 150) { Study.msg($("cwMsg"), "Upload the PDF or paste the draft (at least a few paragraphs).", true); return; }
+      cwBusy = true; drawCoursework();
+      const req = { ...cw }, sid = subject;
+      try {
+        const result = await AscentAI.coursework({ kind: req.type, subjectName: req.type.startsWith("IA") ? subjOf(sid).name : "", title: req.title, stage: req.stage, criteria: req.criteria, text: req.text }, req.file);
+        const rep = { id: Study.uid(), at: Date.now(), subject: sid, type: req.type, title: req.title.trim(), stage: req.stage, file: req.file ? req.file.name : "", words: req.file ? null : req.text.trim().split(/\s+/).length, result };
+        P().coursework.push(rep); Study.save(); cwBusy = false; cwView = rep.id;
+        if (mode === "coursework") { drawCoursework(); scrollTo(0, 0); }
+      } catch (e) { cwBusy = false; if (mode === "coursework") { drawCoursework(); Study.msg($("cwMsg"), e.message, true); } }
+    };
+    wireCwPast();
+  }
+  const cwPastHtml = past => past.length ? `<h2 style="margin-top:26px">Earlier feedback</h2><div class="past">${past.slice(0, 15).map(r => `<button type="button" class="pastrow" data-cw="${esc(r.id)}"><span class="num small muted">${fmtDate(r.at)}</span><span>${esc(r.type)}${r.title ? ": " + esc(r.title.slice(0, 60)) : ""}</span><span class="num">${r.result.total}/${r.result.max}</span></button>`).join("")}</div>` : "";
+  function wireCwPast() { $("cwBody").querySelectorAll("[data-cw]").forEach(b => b.onclick = () => { cwView = b.dataset.cw; drawCoursework(); scrollTo(0, 0); }); }
+  function drawCwReport(rep) {
+    const r = rep.result, key = x => (x.type + "|" + x.title).toLowerCase();
+    const prev = P().coursework.filter(x => x.id !== rep.id && key(x) === key(rep) && x.at < rep.at).sort((a, b) => b.at - a.at)[0];
+    const before = name => prev && prev.result.criteria.find(c => c.name.toLowerCase() === name.toLowerCase());
+    const delta = c => { const b = before(c.name); if (!b) return ""; const d = c.mark - b.mark; return d ? `<span class="${d > 0 ? "up" : "down"}">${d > 0 ? "+" : ""}${d} since last draft</span>` : `<span class="muted">same as last draft</span>`; };
+    const list = (t, xs) => xs.length ? `<div><b>${t}</b><ul>${xs.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+    $("cwBody").innerHTML = `<div class="panel" style="display:grid;gap:14px">
+      <div class="row" style="justify-content:space-between"><div><h2 style="margin:0">${esc(rep.type)}</h2><div class="small muted">${esc(rep.title || "Untitled")} · ${esc(rep.stage)} · ${fmtDate(rep.at)}</div></div><span class="num score-big">${r.total}/${r.max}</span></div>
+      <div class="aifb">${esc(r.summary)}${prev ? `<div class="small muted">Last draft: ${prev.result.total}/${prev.result.max} on ${fmtDate(prev.at)}.</div>` : ""}</div>
+      ${r.top.length ? `<div class="aitip"><b>Do these first</b><ol>${r.top.map(x => `<li>${esc(x)}</li>`).join("")}</ol></div>` : ""}
+      ${r.criteria.map(c => `<div class="crit"><div class="row" style="justify-content:space-between"><b>${esc(c.name)}</b><span class="num">${c.mark}/${c.max} ${delta(c)}</span></div>
+        <div class="small">${esc(c.why)}</div>${list("Strong", c.strengths)}${list("To improve", c.improve)}</div>`).join("")}
+      <p class="small muted" style="margin:0">${r.source === "pasted" ? "Marked against the criteria you pasted." : "Marked against the criteria the AI knows for this component. Paste the official ones next time for a closer match."} AI marks are a rough guide: your teacher's are what count.</p>
+      <div class="row"><button class="btn" type="button" id="cwAgain">Check a new draft</button><button class="x small" type="button" id="cwDel">Delete this report</button></div></div>`;
+    $("cwAgain").onclick = () => { cwView = null; cw = { ...(cw || {}), type: rep.type, title: rep.title, file: null, text: "" }; drawCoursework(); };
+    $("cwDel").onclick = e => { if (!e.target.dataset.armed) { e.target.dataset.armed = 1; e.target.textContent = "Delete? Click again"; return; } P().coursework = P().coursework.filter(x => x.id !== rep.id); Study.save(); cwView = null; drawCoursework(); };
   }
 
   // ---------- history under each mode ----------
   function drawPast() {
     const subjName = Study.subName;
+    if (mode === "teach") drawTeachPast();
     if (mode === "mock") {
       const list = P().mocks.slice().reverse().slice(0, 12);
       $("mkPast").innerHTML = list.length ? `<h2 style="margin-top:26px">Past mocks</h2><div class="panel scroll" style="padding:6px 14px"><table class="tbl"><tbody>${list.map(m =>
@@ -847,6 +1256,12 @@
     }
   }
 
+  function drawTeachPast() {
+    const list = (P().teach || []).filter(f => f.subject === subject).slice().reverse().slice(0, 12);
+    $("tcPast").innerHTML = list.length ? `<h2 style="margin-top:26px">Past teaching</h2><div class="past">${list.map(f =>
+      `<div class="pastrow"><span class="num small muted">${fmtDate(f.at)}</span><span>${esc(f.topic)}</span><span class="num">${f.hit} of ${f.total}</span></div>`).join("")}</div>` : "";
+  }
+
   // ---------- public ----------
   let started = false, showClick = false;
   // clicking the subject you're already in takes you back to its page
@@ -855,11 +1270,12 @@
     show(id, m, t) {
       refreshBank();
       // a link straight into a tool (from Today's plan): open it, then tidy the address
+      if (m === "mistakes") { m = "questions"; t = ""; var src = "mistakes"; }
       if (m && MODES.includes(m)) {
         if (busy()) { Study.setStatus("Finish or abandon what you're doing first."); }
         else {
           if (id && Study.graded().some(s => s.id === id)) subject = id;
-          started = true; tab = "tools"; go(m, t || "", ""); sidebar();
+          started = true; tab = "tools"; go(m, t || "", "", src || ""); sidebar();
           history.replaceState(null, "", "#practice/" + encodeURIComponent(subject));
           return;
         }
@@ -881,10 +1297,13 @@
       if (mode === "mock" && !P().live) drawMock();
       if (mode !== "home") drawPast();
     },
-    open(m, sub, t) { if (sub) subject = sub; ensureSubject(); location.hash = "#practice/" + encodeURIComponent(subject); go(m, t || ""); },
+    open(m, sub, t, src) { if (sub) subject = sub; ensureSubject(); location.hash = "#practice/" + encodeURIComponent(subject); go(m, t || "", "", src); },
     // a task for Today when practice shows a weak topic
     drillTask() {
       refreshBank();
+      // mistakes due for a redo come first: redoing them the next day is what makes them stick
+      const due = Study.graded().map(s => ({ s, n: mistakeLog(all, P().attempts, flagged(), Date.now(), s.id).filter(x => x.due).length })).sort((a, b) => b.n - a.n)[0];
+      if (due && due.n >= 3) return { kind: "drill", go: "practice", title: `Redo ${due.n} mistakes`, detail: `${due.s.name}: questions you lost marks on`, drill: { subject: due.s.id, topic: "", mistakes: true } };
       const w = weakestTopic(all, P().attempts, Study.graded(), flagged());
       return w ? { kind: "drill", go: "practice", title: "Drill: " + w.topic, detail: `${w.name}, ${w.pct}% on practice questions`, drill: { subject: w.subject, topic: w.topic } } : null;
     },

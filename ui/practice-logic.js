@@ -9,7 +9,8 @@ function practiceQuestions(bank, own) {
     const k = subject + "|" + topic; seen[k] = (seen[k] || 0) + 1;
     out.push({ id: subject + ":" + topicCode(topic) + ":" + seen[k], subject, topic, command, text, points, marks: points.length, own: false });
   }
-  for (const q of own || []) out.push({ ...q, marks: q.points.length, own: true });
+  // a long answer marked with markbands has its total in max; its points are indicative content
+  for (const q of own || []) out.push({ ...q, marks: q.kind === "band" ? q.max : q.points.length, own: true });
   return out;
 }
 function topicCode(t) { return String(t).toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""); }
@@ -53,7 +54,7 @@ function mockMinutes(subject, marks) { return Math.max(5, Math.round((MOCK_PACE[
 // then weaker ones, shuffled within each band; short questions go first, like a real paper.
 function buildMock(questions, attempts, { subject, topics, marks, flagged }, rnd = Math.random) {
   const last = latestAttempts(attempts), off = new Set(flagged || []), want = new Set(topics || []);
-  const pool = questions.filter(q => q.subject === subject && !off.has(q.id) && (!want.size || want.has(q.topic)));
+  const pool = questions.filter(q => q.subject === subject && q.kind !== "band" && !off.has(q.id) && (!want.size || want.has(q.topic)));
   const band = q => { const a = last[q.id]; return !a ? 0 : a.got / a.of < 0.7 ? 1 : 2; };
   const shuffled = pool.map(q => ({ q, b: band(q), r: rnd() })).sort((a, b) => a.b - b.b || a.r - b.r).map(x => x.q);
   // spread across topics: take round-robin by topic within the order above
@@ -65,6 +66,32 @@ function buildMock(questions, attempts, { subject, topics, marks, flagged }, rnd
   for (const q of order) { if (total + q.marks <= marks) { picked.push(q); total += q.marks; } if (total >= marks) break; }
   picked.sort((a, b) => a.marks - b.marks);
   return { questions: picked, marks: total, minutes: mockMinutes(subject, total), short: total < marks };
+}
+
+// ---------- mistakes: questions you lost marks on, to redo ----------
+// A question is in the log while its latest try scored under full marks. It's due to redo a day
+// after that try (the next day's gap is what makes redoing it stick), and leaves the log once you
+// get full marks. Most-due first, then the lowest scores.
+function mistakeLog(questions, attempts, flagged, now, subject) {
+  const last = latestAttempts(attempts), off = new Set(flagged || []), DAY = 20 * 3600e3;
+  const out = [];
+  for (const q of questions) {
+    if (off.has(q.id) || (subject && q.subject !== subject)) continue;
+    const a = last[q.id];
+    if (!a || a.got >= a.of) continue;
+    out.push({ q, last: a, due: a.at + DAY <= now, pct: Math.round(100 * a.got / a.of) });
+  }
+  return out.sort((x, y) => (y.due - x.due) || (x.pct - y.pct) || (x.last.at - y.last.at));
+}
+
+// ---------- learning objectives ----------
+// objectives: [{ sub, cue, text }] → key points [cue, text, words], so Blurt, Feynman and Teach can use them
+function objectivePoints(list) { return (list || []).map(o => [o.cue || o.text, o.text, autoWords(o.text + " " + (o.cue || ""))]); }
+// how many of a topic's objectives your blurts, explanations and teaching have covered
+function objectiveCoverage(objectives, covered) {
+  const c = covered || {}, list = objectives || [];
+  const done = list.filter(o => c[o.text]).length;
+  return { done, total: list.length, pct: list.length ? Math.round(100 * done / list.length) : null };
 }
 
 // ---------- key points, for Blurt and Feynman ----------
@@ -156,9 +183,11 @@ function topicProgress(questions, practice, sessions, subject, topic, subs) {
   }
   for (const t of [q, ...Object.values(bySub)]) t.pct = share(t.got, t.of);
   const latest = list => list.filter(b => b.subject === subject && b.topic === topic && b.total).sort((a, b) => b.at - a.at)[0] || null;
-  const bl = latest(practice.blurts || []), fy = latest(practice.feynman || []);
-  const ps = (sessions || []).filter(s => s.subject === subject && (s.topics || []).includes(topic) && s.max > 0);
-  const papers = ps.length ? { n: ps.length, pct: Math.round(ps.reduce((a, s) => a + 100 * s.score / s.max, 0) / ps.length), last: Math.max(...ps.map(s => s.at)) } : null;
+  const bl = latest(practice.blurts || []), fy = latest([...(practice.feynman || []), ...(practice.teach || [])]);
+  // a paper scored question by question counts only its own marks on this topic
+  const ps = (sessions || []).filter(s => s.subject === subject && s.max > 0 && (s.topicScores ? s.topicScores[topic] && s.topicScores[topic][1] > 0 : (s.topics || []).includes(topic)));
+  const pctOf = s => s.topicScores ? 100 * s.topicScores[topic][0] / s.topicScores[topic][1] : 100 * s.score / s.max;
+  const papers = ps.length ? { n: ps.length, pct: Math.round(ps.reduce((a, s) => a + pctOf(s), 0) / ps.length), last: Math.max(...ps.map(s => s.at)) } : null;
   // one number: questions and papers count double, blurts and explanations once
   const parts = [[q.pct, 2], [papers && papers.pct, 2], [bl && share(bl.hit, bl.total), 1], [fy && share(fy.hit, fy.total), 1]].filter(([v]) => v !== null && v !== undefined);
   const w = parts.reduce((a, [, k]) => a + k, 0);
@@ -266,4 +295,4 @@ function prepPlan({ now, testAt, topics, minutes = 60, cardsDue = 0 }) {
   return { sessions, order: ranked, dropped: [...new Set(dropped)] };
 }
 
-if (typeof module !== "undefined") module.exports = { detectTestTopics, topicNeed, firstTool, prepPlan, subtopicOf, topicProgress, confidenceGap, practiceQuestions, topicCode, latestAttempts, topicMastery, nextQuestion, mockMinutes, buildMock, keyPointsFor, parsePointLines, matchPoints, plainness, weakestTopic, autoWords };
+if (typeof module !== "undefined") module.exports = { mistakeLog, objectivePoints, objectiveCoverage, detectTestTopics, topicNeed, firstTool, prepPlan, subtopicOf, topicProgress, confidenceGap, practiceQuestions, topicCode, latestAttempts, topicMastery, nextQuestion, mockMinutes, buildMock, keyPointsFor, parsePointLines, matchPoints, plainness, weakestTopic, autoWords };

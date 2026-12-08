@@ -355,3 +355,14 @@ test("test day: if you already studied for it today, the block stays (so the wor
   const b = L.planDay(S, timed, now).blocks.find(x => x.subject === "physics");
   assert.ok(b && b.done && b.need === "required");
 });
+
+test("mistakes due for a redo, per subject, feed Today's plan", () => {
+  const L = require("../ui/study-logic.js");
+  const day = 86400000, now = 20 * day;
+  const S = { practice: { flagged: ["physics:x:3"], own: [{ id: "own:9", subject: "physics" }], attempts: [
+    { q: "physics:x:1", got: 1, of: 3, at: now - 2 * day }, { q: "physics:x:2", got: 0, of: 2, at: now - 2 * day }, { q: "physics:x:2", got: 2, of: 2, at: now - day },
+    { q: "physics:x:3", got: 0, of: 2, at: now - 2 * day }, { q: "own:9", got: 0, of: 4, at: now - 2 * day }, { q: "math:y:1", got: 0, of: 2, at: now - 2 * day }, { q: "physics:x:4", got: 0, of: 2, at: now - 3600e3 }] } };
+  assert.strictEqual(L.mistakesDue(S, "physics", now), 2);
+  assert.strictEqual(L.mistakesDue(S, "math", now), 1);
+  assert.strictEqual(L.planLink({ subject: "physics", action: { mode: "mistakes" } }), "study.html#practice/physics/mistakes");
+});

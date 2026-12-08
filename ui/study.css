@@ -487,3 +487,55 @@ aside.side .status { overflow-wrap: anywhere; display: -webkit-box; -webkit-line
 .aigen { margin-top: 12px; }
 label.btn { cursor: pointer; }
 .aifb + .small { margin-top: 4px; }
+
+/* command terms: point at one to see what it asks for */
+.ct { text-decoration: underline dotted color-mix(in srgb, var(--scree) 70%, transparent); text-underline-offset: 3px; cursor: help; position: relative; }
+.ct:hover::after, .ct:focus::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; width: max-content; max-width: 340px; white-space: pre-line;
+  padding: 8px 10px; border-radius: 8px; background: var(--ink); color: var(--paper); font: 13px/1.4 var(--sans); font-weight: 400; box-shadow: 0 6px 20px rgb(0 0 0 / .25); }
+.tag.ct { text-decoration: none; }
+.tag.ct[data-tip=""] { cursor: default; } .tag.ct[data-tip=""]::after { display: none; }
+
+/* tutor under a question */
+.tutor { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.tmsgs { display: grid; gap: 6px; max-height: 300px; overflow: auto; }
+.tmsgs.big { max-height: 460px; min-height: 160px; align-content: start; }
+.tmsg { white-space: pre-wrap; padding: 8px 12px; border-radius: 10px; font-size: 14px; max-width: 85%; }
+.tmsg.ai { background: color-mix(in srgb, var(--good) 8%, var(--paper)); border: 1px solid color-mix(in srgb, var(--good) 25%, var(--line)); justify-self: start; }
+.tmsg.me { background: var(--snow); border: 1px solid var(--line); justify-self: end; }
+.tmsg [class^="rate-"] { display: block; margin-top: 4px; font-size: 11px; font-weight: 600; }
+.rate-great { color: var(--good); } .rate-good { color: var(--scree); } .rate-unclear { color: var(--warn); } .rate-wrong { color: var(--accent); }
+.tchips { gap: 6px; }
+.tchip { font: inherit; font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--paper); color: var(--ink); cursor: pointer; }
+.tchip:hover:not(:disabled) { border-color: var(--good); }
+.tchips input { flex: 1; min-width: 180px; }
+
+/* teach it */
+.teach { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 14px; align-items: start; }
+.tchat { display: grid; gap: 10px; }
+.tchat textarea { min-height: 90px; }
+.tobjs ol { margin: 8px 0 0; padding-left: 20px; font-size: 13px; display: grid; gap: 4px; }
+.tobjs li.done { color: var(--good); } .tobjs li.done::marker { content: "✓ "; }
+.tobjs li.now { font-weight: 600; }
+@media (max-width: 900px) { .teach { grid-template-columns: 1fr; } }
+
+/* long answers */
+textarea.long { min-height: 260px; }
+.bands { display: grid; gap: 4px; }
+.bandrow { display: grid; grid-template-columns: 64px 1fr; gap: 10px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line); font-size: 13px; }
+.bandrow.on { border-color: var(--good); background: color-mix(in srgb, var(--good) 8%, transparent); }
+.aifb ul, .aitip ol { margin: 4px 0 6px; padding-left: 20px; }
+
+/* learning objectives */
+.objsub { font-size: 12px; font-weight: 600; color: var(--scree); margin: 10px 0 2px; }
+.objs { margin: 0; padding-left: 18px; font-size: 14px; display: grid; gap: 3px; }
+.objs li.done::marker { content: "✓ "; color: var(--good); }
+.objs li b { margin-right: 4px; }
+
+/* past papers and coursework */
+.tbl.pp td { vertical-align: middle; }
+.pprows input, .pprows select { padding: 4px 6px; }
+.ppsug { display: grid; gap: 6px; max-height: 280px; overflow: auto; }
+.ppt { gap: 4px 14px; }
+.crit { padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 6px; font-size: 14px; }
+.crit ul { margin: 2px 0; padding-left: 20px; }
+.up { color: var(--good); font-size: 12px; margin-left: 6px; } .down { color: var(--accent); font-size: 12px; margin-left: 6px; }

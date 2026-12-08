@@ -340,6 +340,7 @@ function planDay(S, cal, now, opts = {}) {
       action = { mode: "prep", topic: p.test.e.uid };
     }
     else if (p.ms) { focus = `Work on ${p.ms.project.title}: ${p.ms.step.name}`; action = { mode: "home" }; }
+    else if (mistakesDue(S, p.sub.id, now) >= 3) { const m = mistakesDue(S, p.sub.id, now); focus = `Redo the ${m} questions you lost marks on, then ${p.weak.length ? `questions on ${p.weak[0].topic}` : "new questions"}`; action = { mode: "mistakes" }; }
     else if (p.weak.length) { focus = `Questions on ${p.weak[0].topic} (${p.weak[0].why}), then blurt it`; action = { mode: "questions", topic: p.weak[0].topic }; }
     else if (p.stale.length) { focus = `Re-check ${p.stale[0]} with practice questions`; action = { mode: "questions", topic: p.stale[0] }; }
     else if (p.rank.placement) { focus = paper ? `Ranked session: ${paper.title}` : "A ranked mock to set your peak"; action = paper ? { mode: "home" } : { mode: "mock" }; }
@@ -352,6 +353,13 @@ function planDay(S, cal, now, opts = {}) {
   return { minutes: cardMin + blocks.reduce((t, b) => t + b.minutes, 0), boost: boostOffer ? { minutes: 30, on: boostOn } : null, week: week7, cards: { due: due.length, minutes: cardMin, done: !!(S.activity.studied?.[today] || {}).cards }, blocks };
 }
 function dayStartLocal(ms) { const d = new Date(ms); d.setHours(0, 0, 0, 0); return d.getTime(); }
+// Practice questions in a subject whose latest try lost marks and is a day old: due for a redo
+// (the Mistakes log in Practice). Bank ids start with the subject; your own questions say theirs.
+function mistakesDue(S, subject, now) {
+  const p = S.practice || {}, off = new Set(p.flagged || []), own = Object.fromEntries((p.own || []).map(q => [q.id, q.subject])), last = {};
+  for (const a of p.attempts || []) if (!last[a.q] || a.at >= last[a.q].at) last[a.q] = a;
+  return Object.values(last).filter(a => !off.has(a.q) && a.got < a.of && a.at + 20 * 3600e3 <= now && (own[a.q] || String(a.q).split(":")[0]) === subject).length;
+}
 
 // Tests coming up in the next `days` days, soonest first: { uid, title, at, subject, kind, days, description, url }
 function upcomingTests(cal, subjects, now, days = 30) {
@@ -377,7 +385,7 @@ function planLink(b) {
   const a = b.action || { mode: "home" };
   return "study.html#practice/" + encodeURIComponent(b.subject) + (a.mode && a.mode !== "home" ? "/" + a.mode + (a.topic ? "/" + encodeURIComponent(a.topic) : "") : "");
 }
-if (typeof module !== "undefined") Object.assign(module.exports, { upcomingTests, planDay, testSchedule, gatePlanItems, lastStudied, testKind, isTestEvent, testDateFrom, weakTopics, planLink });
+if (typeof module !== "undefined") Object.assign(module.exports, { mistakesDue, upcomingTests, planDay, testSchedule, gatePlanItems, lastStudied, testKind, isTestEvent, testDateFrom, weakTopics, planLink });
 
 // Where a calendar item should open: its own link (ManageBac task, Classroom assignment), else
 // the first link in its description, else that site's task list.
@@ -401,7 +409,7 @@ if (typeof module !== "undefined") Object.assign(module.exports, { eventLink });
 //   - Focus timer minutes for that subject (activity.focus)
 //   - logged sessions and mock exams: their minutes (30 if none were given)
 //   - practice questions: 4 minutes each (mock questions are already in the mock's session)
-//   - blurts and Feynman explanations: 10 minutes each
+//   - blurts and Feynman explanations: 10 minutes each; teaching the AI: 2 per explanation (max 25)
 //   - flashcard reviews of that subject's cards: 25 seconds each
 // Flashcards tick once 20 cards were reviewed today, or nothing is left to review.
 const PROOF = { share: 2 / 3, question: 4, blurt: 10, review: 25 / 60, session: 30, cards: 20 };
@@ -413,8 +421,11 @@ function workBetween(S, from, to) {
   const mins = {}, add = (sub, m) => { if (sub) mins[sub] = (mins[sub] || 0) + m; };
   for (const f of S.activity?.focus || []) if (isToday(f.at)) add(f.subject, Number(f.minutes) || 0);
   for (const s of S.sessions || []) if (isToday(s.at)) add(s.subject, Number(s.minutes) || PROOF.session);
-  for (const a of S.practice?.attempts || []) if (!a.mock && isToday(a.at)) add(attemptSubject(S, a), PROOF.question);
+  // a long answer (8+ marks, marked with markbands) takes about three short questions' time
+  for (const a of S.practice?.attempts || []) if (!a.mock && isToday(a.at)) add(attemptSubject(S, a), a.of >= 8 ? 3 * PROOF.question : PROOF.question);
   for (const b of [...(S.practice?.blurts || []), ...(S.practice?.feynman || [])]) if (isToday(b.at)) add(b.subject, PROOF.blurt);
+  // teaching the AI: 2 minutes per explanation you gave, at most 25
+  for (const t of S.practice?.teach || []) if (isToday(t.at)) add(t.subject, Math.min(25, 2 * (t.turns || 5)));
   const cardSub = {}; for (const c of S.cards || []) cardSub[c.id] = c.subject;
   let reviews = 0;
   for (const l of S.revlog || []) if (isToday(l.at)) { reviews++; add(cardSub[l.c], PROOF.review); }

@@ -120,3 +120,62 @@ test("an unreadable answer is asked for once more", async () => {
   assert.strictEqual(r.got, 2);
   assert.strictEqual(n, 2);
 });
+
+test("objectives: deduped, short ones dropped, cue filled in", () => {
+  const l = A.aiReadObjectives({ objectives: [{ sub: "A.1.2", cue: "SUVAT", text: "Use the SUVAT equations for constant acceleration." }, { sub: "A.1.2", text: "Use the SUVAT equations for constant acceleration." }, { text: "short" }, { sub: "A.1.3", text: "Resolve projectile motion into independent components." }] });
+  assert.strictEqual(l.length, 2);
+  assert.ok(l[1].cue.length > 0);
+});
+
+test("teaching replies: covered points kept in range, unknown ratings become good", () => {
+  const r = A.aiReadTeach({ reply: "So what is velocity?", covered: [0, 0, 5, "1"], rating: "amazing", next: 1, done: false }, 3);
+  assert.deepStrictEqual(r.covered, [0, 1]);
+  assert.strictEqual(r.rating, "good");
+  assert.strictEqual(r.next, 1);
+  assert.strictEqual(A.aiReadTeach({ covered: [] }, 3), null);
+  const sys = A.aiTeachSystem({ subjectName: "Physics", topic: "A.1", points: [["SUVAT", "constant a"]], current: 0 });
+  assert.match(sys, /0\. SUVAT: constant a/);
+});
+
+test("long answers: needs bands and a sensible total; marks clamped to the total", () => {
+  const qs = A.aiReadBandQuestions({ questions: [
+    { command: "Evaluate", text: "Evaluate the effectiveness of one named strategy to reduce flood risk.", max: 10, bands: [{ range: "9–10", desc: "Detailed, well-supported" }, { range: "0", desc: "Nothing" }], points: ["Named, located example"] },
+    { text: "Evaluate something important but without any bands given here.", max: 10, bands: [] },
+    { text: "Evaluate something with a silly number of marks attached to it.", max: 400, bands: [{ range: "1", desc: "a" }, { range: "2", desc: "b" }] },
+  ] });
+  assert.strictEqual(qs.length, 1);
+  assert.strictEqual(qs[0].kind, "band");
+  const q = { ...qs[0], topic: "Hazards", subject: "geo" };
+  assert.strictEqual(A.aiReadBandMarking({ mark: 14, band: "9–10" }, q).mark, 10);
+  assert.strictEqual(A.aiReadBandMarking({ mark: "x" }, q), null);
+  assert.match(A.aiBandMarkPrompt(q, "Thames Barrier…", "Geography"), /9–10: Detailed/);
+  assert.match(A.aiBandWriter("english"), /Paper 1/);
+});
+
+test("coursework: totals come from the criteria, marks capped at each maximum", () => {
+  const r = A.aiReadCoursework({ criteria: [{ name: "Research design", mark: 5, max: 6, why: "clear", strengths: ["a"], improve: ["b"] }, { name: "Data analysis", mark: 9, max: 6 }], total: 99, max: 1, top: ["x", "y", "z", "w"], summary: "s", source: "pasted" });
+  assert.strictEqual(r.total, 11);
+  assert.strictEqual(r.max, 12);
+  assert.strictEqual(r.top.length, 3);
+  assert.strictEqual(r.source, "pasted");
+  assert.strictEqual(A.aiReadCoursework({ criteria: [] }), null);
+  assert.match(A.aiCourseworkPrompt({ kind: "Extended Essay", title: "RQ", text: "draft words", stage: "Full draft" }), /Draft:\ndraft words/);
+  assert.match(A.aiCourseworkPrompt({ kind: "IA", hasFile: true }), /attached file/);
+});
+
+test("the tutor is told not to give the answer away before marking", () => {
+  const before = A.aiTutorSystem(Q, { subjectName: "Physics", stage: "answer", answer: "a=3" });
+  const after = A.aiTutorSystem(Q, { subjectName: "Physics", stage: "marked" });
+  assert.match(before, /Do NOT give the final answer/);
+  assert.match(after, /explain the full solution/);
+  assert.match(before, /A1 78 m/);
+});
+
+test("a conversation goes to Gemini as alternating turns, and to Groq as user/assistant", async () => {
+  const calls = fakeNet([[/generativelanguage/, () => geminiOk("Think about the area under the graph.")]]);
+  A.AscentAI.useKeys(() => ({ gemini: "k" }));
+  const reply = await A.AscentAI.tutor(Q, [{ role: "user", text: "hint?" }, { role: "model", text: "Which equation?" }, { role: "user", text: "suvat" }], { subjectName: "Physics", stage: "answer" });
+  assert.match(reply, /area under/);
+  const body = JSON.parse(calls[0].body);
+  assert.deepStrictEqual(body.contents.map(c => c.role), ["user", "model", "user"]);
+});
