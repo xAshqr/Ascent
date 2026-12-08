@@ -6,7 +6,7 @@
   const P = () => Study.S.practice;
   const MODES = ["questions", "mock", "blurt", "feynman", "prep"];
   const ABOUT = {
-    questions: "Questions written for your syllabus, with mark schemes. Answer, then mark yourself point by point. Topics you score low on come up in Today.",
+    questions: "Questions written for your syllabus, with mark schemes. Answer, then AI marks it point by point (or you do). Topics you score low on come up in Today.",
     mock: "A timed paper built from the bank. Pick topics and length, sit it in one go, then mark it. Ranked mocks move your peak.",
     blurt: "Pick a topic and a timer, then get everything you remember down as a mind map, with no notes. Then check it against the key points.",
     feynman: "Explain a topic in plain words, as if to a 12-year-old. Wherever you get stuck or reach for jargon is a gap. Check it against the key points.",
@@ -335,43 +335,116 @@
   }
 
   // ---------- questions ----------
-  let cur = null, stage = "answer", skip = [];
+  // With an AI key, "Mark it" sends your answer (and a photo of your working, if any) to be marked
+  // against the mark scheme; the marks it gives come pre-ticked, with a reason for each, and you
+  // can still change any of them. Without a key, or if it fails, you mark yourself as before.
+  AscentAI.useKeys(() => (Study.S && Study.S.extra && Study.S.extra.ai) || {});
+  let cur = null, stage = "answer", skip = [], genBusy = false;
+  const subjOf = id => Study.subjects().find(x => x.id === id) || { name: id };
+  async function photoOf(file) {
+    const url = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = no; r.readAsDataURL(file); });
+    // big phone photos are shrunk to 1600 px, which is plenty to read handwriting
+    const img = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = url; });
+    const k = Math.min(1, 1600 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+    c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+    const small = c.toDataURL("image/jpeg", 0.85);
+    return { type: "image/jpeg", data: small.split(",")[1], url: small };
+  }
+  function genHtml() {
+    const t = topic || cur?.topic;
+    if (!t) return "";
+    return `<div class="row aigen"><button class="btn ghost sm" type="button" id="qGen" ${genBusy ? "disabled" : ""}>${genBusy ? "Writing questions…" : `✦ Write 5 new questions on ${esc(t)}`}</button><span class="mksg" id="qGenMsg"></span></div>`;
+  }
+  function wireGen() {
+    const b = $("qGen"); if (!b) return;
+    b.onclick = async () => {
+      const t = topic || cur?.topic;
+      if (!AscentAI.ready()) { Study.msg($("qGenMsg"), "Add a free Gemini key in Settings → AI first.", true); return; }
+      genBusy = true; b.disabled = true; b.textContent = "Writing questions…";
+      const s = subjOf(subject);
+      try {
+        const list = await AscentAI.write({ subjectName: s.name, level: s.level, topic: t, subtopics: subsOf(subject, t), n: 5,
+          existing: all.filter(q => q.subject === subject && q.topic === t).map(q => q.text) });
+        for (const q of list) P().own.push({ id: "own:" + Study.uid(), subject, topic: t, command: q.command, text: q.text, points: q.points, ai: true, made: Date.now() });
+        refreshBank(); Study.save(); genBusy = false;
+        if (!cur || stage === "answer") cur = null;
+        drawQuestion(); Study.msg($("qGenMsg"), `Added ${list.length} question${list.length === 1 ? "" : "s"} on ${t}. If one looks wrong, click "This question is wrong" to delete it.`);
+      } catch (e) { genBusy = false; b.disabled = false; b.textContent = `✦ Write 5 new questions on ${t}`; Study.msg($("qGenMsg"), e.message, true); }
+    };
+  }
   function drawQuestion() {
     if (!cur || cur.subject !== subject || (topic && cur.topic !== topic) || (qsub && cur.sub !== qsub)) { cur = nextQuestion(all, P().attempts, { subject, topic, sub: qsub, flagged: flagged(), skip }); stage = "answer"; }
     if (!cur) {
       const others = [...new Set(all.filter(q => q.subject === subject && !flagged().includes(q.id)).map(q => q.topic))];
-      $("prQ").innerHTML = `<div class="calm">No questions ${topic ? "on " + esc(topic) + " " : "for this subject "}yet.${others.length ? ` There are some on ${others.slice(0, 4).map(esc).join(", ")}.` : ""} You can add your own below.</div>`;
+      $("prQ").innerHTML = `<div class="calm">No questions ${topic ? "on " + esc(topic) + " " : "for this subject "}yet.${others.length ? ` There are some on ${others.slice(0, 4).map(esc).join(", ")}.` : ""} You can add your own below${topic ? ", or have AI write some" : ""}.</div>${genHtml()}`;
+      wireGen();
       return;
     }
     const last = latestAttempts(P().attempts)[cur.id];
-    const head = `<div class="qmeta"><span class="tag">${esc(cur.command)}</span><span class="muted">${esc(cur.topic)}</span>${cur.own ? '<span class="tag">Yours</span>' : ""}<span class="num marks">[${cur.marks} mark${cur.marks === 1 ? "" : "s"}]</span></div>
+    const head = `<div class="qmeta"><span class="tag">${esc(cur.command)}</span><span class="muted">${esc(cur.topic)}</span>${cur.ai ? '<span class="tag" title="Written by AI. Check the mark scheme makes sense.">AI-written</span>' : cur.own ? '<span class="tag">Yours</span>' : ""}<span class="num marks">[${cur.marks} mark${cur.marks === 1 ? "" : "s"}]</span></div>
       <div class="qtext">${esc(cur.text)}</div>${last ? `<p class="small muted" style="margin:0">Last time: ${last.got}/${last.of} on ${fmtDate(last.at)}</p>` : ""}`;
-    if (stage === "answer") {
+    if (stage === "answer" || stage === "marking") {
+      const marking = stage === "marking", ai = AscentAI.ready();
       $("prQ").innerHTML = `<div class="panel qcard">${head}
-        <textarea id="qAns" placeholder="Work it out here or on paper. Show your method: marks are for steps, not just the answer."></textarea>
-        <div class="row"><button class="btn" type="button" id="qShow">Mark it</button><button class="btn ghost" type="button" id="qSkip">Skip</button></div></div>`;
-      $("qShow").onclick = () => { cur.answer = $("qAns").value; stage = "mark"; drawQuestion(); };
-      $("qSkip").onclick = () => { skip = [...skip.slice(-5), cur.id]; cur = null; drawQuestion(); };
+        <textarea id="qAns" placeholder="Work it out here, or on paper and add a photo. Show your method: marks are for steps, not just the answer." ${marking ? "disabled" : ""}></textarea>
+        ${cur.photo ? `<div class="qphoto"><img src="${cur.photo.url}" alt="Your working"><button class="x small" type="button" id="qPhotoX" ${marking ? "disabled" : ""}>Remove photo</button></div>` : ""}
+        <div class="row"><button class="btn${ai ? " red" : ""}" type="button" id="qShow" ${marking ? "disabled" : ""}>${marking ? "Marking…" : ai ? "Mark it" : "Mark it myself"}</button>
+          ${ai && !marking ? `<button class="btn ghost" type="button" id="qSelf">Mark it myself</button>` : ""}
+          <label class="btn ghost" ${marking ? 'aria-disabled="true"' : ""}>${cur.photo ? "Change photo" : "Add photo of working"}<input type="file" id="qPhoto" accept="image/*" hidden ${marking ? "disabled" : ""}></label>
+          <button class="btn ghost" type="button" id="qSkip" ${marking ? "disabled" : ""}>Skip</button><span class="mksg" id="qMsg"></span></div>
+        ${ai ? "" : `<p class="small muted" style="margin:0">Add a free AI key in Settings → AI and Ascent marks it for you.</p>`}</div>${genHtml()}`;
       $("qAns").value = cur.answer || "";
+      wireGen();
+      if (marking) return;
+      const keep = () => { cur.answer = $("qAns").value; };
+      $("qAns").oninput = keep;
+      $("qPhoto").onchange = async e => {
+        const f = e.target.files[0]; if (!f) return;
+        try { keep(); cur.photo = await photoOf(f); drawQuestion(); } catch { Study.msg($("qMsg"), "Couldn't read that image.", true); }
+      };
+      if ($("qPhotoX")) $("qPhotoX").onclick = () => { keep(); cur.photo = null; drawQuestion(); };
+      $("qSkip").onclick = () => { skip = [...skip.slice(-5), cur.id]; cur = null; drawQuestion(); };
+      if ($("qSelf")) $("qSelf").onclick = () => { keep(); cur.mk = null; cur.mkErr = ""; stage = "mark"; drawQuestion(); };
+      $("qShow").onclick = async () => {
+        keep();
+        if (!ai) { stage = "mark"; drawQuestion(); return; }
+        if (!cur.answer.trim() && !cur.photo) { Study.msg($("qMsg"), "Write an answer or add a photo first.", true); return; }
+        const q = cur; stage = "marking"; drawQuestion();
+        try { q.mk = await AscentAI.mark(q, q.answer, { subjectName: subjOf(q.subject).name, images: q.photo ? [q.photo] : [] }); q.mkErr = ""; }
+        catch (e) { q.mk = null; q.mkErr = e.message; }
+        if (cur !== q) return;                    // moved on while it was marking
+        stage = "mark"; drawQuestion();
+      };
       return;
     }
+    const r = cur.mk;
     $("prQ").innerHTML = `<div class="panel qcard">${head}
       ${cur.answer?.trim() ? `<div class="yours"><div class="small muted">Your answer</div>${esc(cur.answer)}</div>` : ""}
-      <div class="small muted">Tick each mark you earned. M = method, A = answer, R = reasoning.</div>
-      ${msHtml(cur, "q")}
+      ${cur.photo ? `<div class="qphoto"><img src="${cur.photo.url}" alt="Your working"></div>` : ""}
+      ${cur.mkErr ? `<div class="calm">Couldn't mark it with AI: ${esc(cur.mkErr)} Mark it yourself below.</div>` : ""}
+      ${r ? `<div class="aifb"><b>AI marked this ${r.got}/${cur.marks}.</b> ${esc(r.summary)}<div class="small muted">Untick or tick anything you think it got wrong. Your ticks are what's saved.</div></div>`
+          : `<div class="small muted">Tick each mark you earned. M = method, A = answer, R = reasoning.</div>`}
+      ${msHtml(cur, "q", r)}
+      ${r && r.tip ? `<div class="aitip"><b>Tip</b> ${esc(r.tip)}</div>` : ""}
       <div class="row"><span class="num score-big" id="qScore">0/${cur.marks}</span><button class="btn" type="button" id="qSave">Save and next</button>
-        <button class="x small" type="button" id="qFlag">${cur.own ? "Delete this question" : "This question is wrong"}</button></div></div>`;
+        ${r ? `<button class="btn ghost" type="button" id="qRetry">Try it again</button>` : ""}
+        <button class="x small" type="button" id="qFlag">${cur.own ? "Delete this question" : "This question is wrong"}</button></div></div>${genHtml()}`;
+    wireGen();
     const sum = () => $("prQ").querySelectorAll(".mks input:checked").length;
-    $("prQ").querySelectorAll(".mks input").forEach(i => i.onchange = () => $("qScore").textContent = `${sum()}/${cur.marks}`);
+    const show = () => $("qScore").textContent = `${sum()}/${cur.marks}`;
+    $("prQ").querySelectorAll(".mks input").forEach(i => i.onchange = show); show();
     $("qSave").onclick = () => {
-      P().attempts.push({ q: cur.id, got: sum(), of: cur.marks, at: Date.now() });
+      P().attempts.push({ q: cur.id, got: sum(), of: cur.marks, at: Date.now(), ...(r ? { by: "ai", ai: r.got } : {}) });
       Study.S.activity.practice = Study.S.activity.practice || {}; Study.S.activity.practice[localDateKey(Date.now())] = 1;
       skip = [...skip.slice(-5), cur.id]; cur = null; Study.save(); Study.render(); drawQuestion();
     };
+    if ($("qRetry")) $("qRetry").onclick = () => { cur.mk = null; cur.mkErr = ""; stage = "answer"; drawQuestion(); };
     $("qFlag").onclick = e => flag(cur, () => { cur = null; drawQuestion(); }, e.target);
   }
-  function msHtml(q, key) {
-    return `<div class="mks">${q.points.map((p, i) => `<label><input type="checkbox" data-k="${key}" data-i="${i}"><span>${esc(p)}</span></label>`).join("")}</div>`;
+  // the mark points as tick boxes; with an AI marking, its marks come ticked, each with its reason
+  function msHtml(q, key, r) {
+    return `<div class="mks">${q.points.map((p, i) => `<label class="${r ? (r.hits[i] ? "ai-yes" : "ai-no") : ""}"><input type="checkbox" data-k="${esc(key)}" data-i="${i}" ${r && r.hits[i] ? "checked" : ""}><span>${esc(p)}${r && r.why[i] ? `<span class="why">${esc(r.why[i])}</span>` : ""}</span></label>`).join("")}</div>`;
   }
   // A wrong bank question is hidden until it's fixed. One of yours is deleted, after a second click.
   function flag(q, then, btn) {
@@ -465,7 +538,8 @@
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">Mark your paper</h2><span class="small muted">Took ${live.used} of ${live.minutes} minutes${over ? ", over time" : ""}</span></div>
       ${qs.map((q, i) => `<div class="eq"><div class="qmeta"><b class="num">${i + 1}.</b><span class="muted">${esc(q.topic)}</span><span class="num marks">[${q.marks}]</span></div>
         <div class="qtext">${esc(q.text)}</div>${live.answers[q.id]?.trim() ? `<div class="yours">${esc(live.answers[q.id])}</div>` : `<div class="small muted">No answer written here.</div>`}
-        ${msHtml(q, q.id)}<button class="x small" type="button" data-fl="${esc(q.id)}">This question is wrong</button></div>`).join("")}
+        ${msHtml(q, q.id, live.ai?.[q.id])}${live.ai?.[q.id]?.tip ? `<div class="aitip"><b>Tip</b> ${esc(live.ai[q.id].tip)}</div>` : ""}<button class="x small" type="button" data-fl="${esc(q.id)}">This question is wrong</button></div>`).join("")}
+      ${AscentAI.ready() ? `<div class="row"><button class="btn" type="button" id="mkAi">${live.ai ? "Mark the rest with AI" : "Mark it with AI"}</button><span class="mksg" id="mkAiMsg">${live.ai ? "AI marks are ticked. Change any you disagree with." : ""}</span></div>` : ""}
       <div class="row"><span class="num score-big" id="mkScore"></span>
         <label class="row small"><input type="checkbox" id="mkLogRanked" ${live.ranked && !over ? "checked" : ""}> Log as ranked</label>
         <button class="btn red" type="button" id="mkLog">Log this mock</button></div></div>`;
@@ -482,10 +556,28 @@
     });
     $("mkBody").querySelectorAll("[data-fl]").forEach(b => b.onclick = () => flag(all.find(q => q.id === b.dataset.fl), () => drawMock(), b));
     show();
+    // marks the answered questions one at a time (the free tiers allow only a few requests a minute)
+    if ($("mkAi")) $("mkAi").onclick = async () => {
+      const b = $("mkAi"); b.disabled = true; live.ai = live.ai || {};
+      const todo = qs.filter(q => !flagged().includes(q.id) && !live.ai[q.id] && live.answers[q.id]?.trim());
+      if (!todo.length) { Study.msg($("mkAiMsg"), "Nothing left to mark: questions with no answer get no marks.", true); b.disabled = false; return; }
+      let done = 0, err = "";
+      for (const q of todo) {
+        if (!$("mkAi")) return;                   // left the page
+        $("mkAiMsg").textContent = `Marking ${done + 1} of ${todo.length}…`;
+        try {
+          const r = await AscentAI.mark(q, live.answers[q.id], { subjectName: subjOf(live.subject).name });
+          live.ai[q.id] = r; live.marks[q.id] = r.hits.map((h, i) => h ? i : -1).filter(i => i >= 0); done++; Study.save();
+        } catch (e) { err = e.message; break; }
+      }
+      if (P().live !== live) return;
+      drawMock();
+      if (err) Study.msg($("mkAiMsg"), `Marked ${done}. Stopped: ${err}`, true);
+    };
     $("mkLog").onclick = () => {
       const t = tally(), now = Date.now(); if (!t.of) return;
       const ranked = $("mkLogRanked").checked, topics = [...new Set(qs.map(q => q.topic))];
-      const s = Study.logSession({ subject: live.subject, kind: ranked ? "ranked" : "unrated", source: `Mock exam: ${topics.length > 2 ? topics.length + " topics" : topics.join(", ")}`, score: t.got, max: t.of, markedBy: "self", minutes: live.used, topics, at: now, mock: true });
+      const s = Study.logSession({ subject: live.subject, kind: ranked ? "ranked" : "unrated", source: `Mock exam: ${topics.length > 2 ? topics.length + " topics" : topics.join(", ")}`, score: t.got, max: t.of, markedBy: live.ai ? "ai" : "self", minutes: live.used, topics, at: now, mock: true });
       for (const q of qs) if (!flagged().includes(q.id)) P().attempts.push({ q: q.id, got: (live.marks[q.id] || []).length, of: q.marks, at: now, mock: true });
       P().mocks.push({ id: s.id, at: now, subject: live.subject, score: t.got, max: t.of, minutes: live.minutes, used: live.used, ranked, n: qs.length });
       P().live = null; Study.save(); Study.render(); drawMock();
@@ -513,6 +605,32 @@
     return Study.addCards(missed.map(([c, p]) => ({ subject, topic, front: `${topic}: ${c}`, back: p })));
   }
 
+  // With an AI key, a blurt or explanation is also checked by AI: its ticks replace the keyword
+  // guess, and it says what you recalled well, what you missed and anything that's wrong.
+  async function aiCheck(st, kind, text, redraw) {
+    const pts = points();
+    if (!AscentAI.ready() || !pts.length || !String(text).trim()) return;
+    st.aiBusy = true; st.aiErr = "";
+    try {
+      const r = await AscentAI.check({ subjectName: subjOf(subject).name, topic, kind, text, points: pts });
+      st.hits = r.hits; st.ai = r;
+    } catch (e) { st.aiErr = e.message; }
+    st.aiBusy = false; redraw(st);
+  }
+  // a mind map as an indented outline, so the AI sees which idea hangs off which
+  function mapText(nodes) {
+    const kids = p => nodes.filter(n => n.p === p);
+    const walk = (n, d) => [("  ".repeat(d) + "- " + n.label), ...kids(n.id).flatMap(k => walk(k, d + 1))];
+    return nodes.filter(n => !n.p || !nodes.some(m => m.id === n.p)).flatMap(n => walk(n, 0)).join("\n");
+  }
+  function aiCheckHtml(st) {
+    if (st.aiBusy) return `<div class="aifb">AI is checking what you covered… Until then the ticks are Ascent's keyword guess.</div>`;
+    if (st.aiErr) return `<div class="calm">Couldn't check it with AI: ${esc(st.aiErr)} The ticks below are Ascent's keyword guess.</div>`;
+    const r = st.ai; if (!r) return "";
+    const list = (t, xs, cls) => xs.length ? `<div class="${cls}"><b>${t}</b><ul>${xs.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>` : "";
+    return `<div class="aifb">${r.summary ? `<p style="margin:0 0 8px">${esc(r.summary)}</p>` : ""}${list("Recalled well", r.good, "ai-good")}${list("Missed", r.missed, "ai-miss")}${list("Not quite right", r.wrong, "ai-wrong")}</div>`;
+  }
+
   // ---------- blurt ----------
   let bl = null, blMin = 10;
   function drawBlurt() {
@@ -537,7 +655,12 @@
         <p class="small muted">Tab: branch off the selected idea · Return: another idea at the same level · drag to move · double-click empty space to add one there</p>`;
       const map = mindMap($("blMap"), bl.nodes, true);
       map.focusNew("r");
-      const done = () => { clearInterval(tick); bl.stage = "check"; bl.used = Math.round((Date.now() - bl.start) / 60000); bl.hits = matchPoints(bl.nodes.map(n => n.label).join("\n"), points()); drawBlurt(); };
+      const done = () => {
+        clearInterval(tick); bl.stage = "check"; bl.used = Math.round((Date.now() - bl.start) / 60000);
+        const text = bl.nodes.map(n => n.label).join("\n"); bl.hits = matchPoints(text, points());
+        aiCheck(bl, "blurt", mapText(bl.nodes), st => { if (bl === st && mode === "blurt") drawBlurt(); });
+        drawBlurt();
+      };
       $("blDone").onclick = done;
       const upd = () => { const left = bl.end - Date.now(), el = $("blClock"); if (!el) { clearInterval(tick); return; } el.textContent = fmtClock(left); el.classList.toggle("hurry", left < 60000); if (left <= 0) done(); };
       upd(); tick = setInterval(upd, 1000);
@@ -546,7 +669,7 @@
     const pts = points(), saved = bl.saved;
     $("blBody").innerHTML = `<div class="panel" style="display:grid;gap:14px">
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(topic)}: how much came back?</h2><span class="num score-big" id="blScore"></span></div>
-      <div id="blMap"></div>${checkHtml(pts, bl.hits)}
+      <div id="blMap"></div>${aiCheckHtml(bl)}${checkHtml(pts, bl.hits)}
       <div class="row">${saved ? "" : `<button class="btn" type="button" id="blSave">Save blurt</button>`}<button class="btn ghost" type="button" id="blCards">Make flashcards from what I missed</button>
         <button class="btn ghost" type="button" id="blNew">Blurt again</button><span class="mksg" id="blMsg"></span></div></div>`;
     mindMap($("blMap"), bl.nodes, false);
@@ -664,7 +787,9 @@
       $("fyText").oninput = stats; stats(); $("fyText").focus();
       $("fyCheck").onclick = () => {
         if (plainness(fy.text).words < 15) { Study.setStatus("Write a bit more first: at least a few sentences."); return; }
-        fy.stage = "check"; fy.hits = matchPoints(fy.text, points()); drawFeynman();
+        fy.stage = "check"; fy.hits = matchPoints(fy.text, points()); fy.ai = null;
+        aiCheck(fy, "feynman", fy.text, st => { if (fy === st && mode === "feynman") drawFeynman(); });
+        drawFeynman();
       };
       return;
     }
@@ -678,7 +803,7 @@
       <div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(topic)}: gaps</h2><span class="num score-big" id="fyScore"></span></div>
       <div class="yours">${esc(fy.text)}</div>
       <div><h3>Is it simple enough?</h3><ul class="plain">${plain.map(x => `<li>${esc(x)}</li>`).join("")}</ul></div>
-      <div><h3>Did you cover the key ideas?</h3>${checkHtml(pts, fy.hits)}</div>
+      <div><h3>Did you cover the key ideas?</h3>${aiCheckHtml(fy)}${checkHtml(pts, fy.hits)}</div>
       <div class="row"><button class="btn ghost" type="button" id="fyEdit">Rewrite it simpler</button>${fy.saved ? "" : `<button class="btn" type="button" id="fySave">Save explanation</button>`}
         <button class="btn ghost" type="button" id="fyCards">Make flashcards from the gaps</button><span class="mksg" id="fyMsg"></span></div></div>`;
     const score = () => { const h = readHits($("fyBody")); $("fyScore").textContent = pts.length ? `${h.filter(Boolean).length} of ${pts.length}` : ""; return h; };
@@ -764,6 +889,26 @@
       return w ? { kind: "drill", go: "practice", title: "Drill: " + w.topic, detail: `${w.name}, ${w.pct}% on practice questions`, drill: { subject: w.subject, topic: w.topic } } : null;
     },
   };
+  // ---------- Settings → AI: your free keys, kept with your study data so every device has them ----------
+  function fillAi() { const k = Study.S?.extra?.ai || {}; $("aiGem").value = k.gemini || ""; $("aiGroq").value = k.groq || ""; }
+  document.querySelector('#setTabs [data-pane="ai"]')?.addEventListener("click", fillAi);
+  $("aiSave")?.addEventListener("click", async () => {
+    const gemini = $("aiGem").value.trim(), groq = $("aiGroq").value.trim();
+    if (gemini || groq) Study.S.extra.ai = { gemini, groq }; else delete Study.S.extra.ai;
+    Study.save();
+    if (!gemini && !groq) { Study.msg($("aiMsg"), "Keys removed. Marking is back to ticking it yourself."); return; }
+    $("aiSave").disabled = true; Study.msg($("aiMsg"), "Saved. Testing…");
+    const out = []; let bad = false;
+    for (const [which, key, name] of [["gemini", gemini, "Gemini"], ["groq", groq, "Groq"]]) {
+      if (!key) continue;
+      try { await AscentAI.test(which, key); out.push(name + " works"); }
+      catch (e) { bad = true; out.push(e.message.startsWith(name) ? e.message : name + ": " + e.message); }
+    }
+    $("aiSave").disabled = false;
+    Study.msg($("aiMsg"), "Saved. " + out.join(". ") + (bad ? "" : "."), bad);
+  });
+  $("aiClear")?.addEventListener("click", () => { $("aiGem").value = ""; $("aiGroq").value = ""; $("aiSave").click(); });
+
   // the lobby may have loaded before this script did: catch up
   if (Study.S) { Study.render(); if ($("v-practice").classList.contains("on")) { const [, a, m, t] = location.hash.split("/"); Practice.show(decodeURIComponent(a || ""), m, t === undefined ? undefined : decodeURIComponent(t)); } }
 })();

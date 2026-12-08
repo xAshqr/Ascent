@@ -859,6 +859,7 @@ fn main() {
                     study::classroom_resources,
                     sync::sync_state,
                     sync::sync_http,
+                    sync::ai_http,
                     updates::update_action,
                     gate::gate_state,
                     gate::gate_plan,

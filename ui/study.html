@@ -248,6 +248,7 @@
         <button type="button" role="tab" data-pane="subjects" aria-selected="false">Subjects</button>
         <button type="button" role="tab" data-pane="classes" aria-selected="false">Classes</button>
         <button type="button" role="tab" data-pane="data" aria-selected="false">Sync and backup</button>
+        <button type="button" role="tab" data-pane="ai" aria-selected="false">AI</button>
       </nav>
       <form id="setupForm" class="stack">
         <div class="stack" data-pane="plan">
@@ -302,6 +303,18 @@
           <div id="classList"></div>
         </div>
       </div>
+      <div class="stack" data-pane="ai" hidden>
+        <div class="panel">
+          <h2>AI marking</h2>
+          <p class="small muted" style="margin-top:0">Marks your practice answers against the mark scheme (photos of handwritten working too), writes new questions for any topic, and checks your blurts and explanations. It uses your own free keys, so it costs nothing as long as you never add billing or a card to either account. When the free quota runs out it just stops until it resets. The keys sync to your other devices.</p>
+          <label class="f">Gemini key (main)<input id="aiGem" type="password" placeholder="AIza…" autocomplete="off" spellcheck="false"></label>
+          <p class="small muted" style="margin:6px 0 14px">Free at <b>aistudio.google.com</b> → Get API key. Use your personal Google account: school accounts often have it turned off.</p>
+          <label class="f">Groq key (backup, optional)<input id="aiGroq" type="password" placeholder="gsk_…" autocomplete="off" spellcheck="false"></label>
+          <p class="small muted" style="margin:6px 0 14px">Free at <b>console.groq.com</b> → API Keys. Used when Gemini is out of quota. It can't read photos.</p>
+          <div class="row"><button class="btn red" id="aiSave" type="button">Save and test</button><button class="btn ghost" id="aiClear" type="button">Remove keys</button><span class="msg" id="aiMsg"></span></div>
+          <p class="small muted" style="margin-bottom:0">On the free tiers, Google and Groq may use what you send to improve their models. Practice answers are fine; don't put anything personal in them. AI marking can be wrong: you can always change its ticks.</p>
+        </div>
+      </div>
       <div class="stack" data-pane="data" hidden>
         <div class="panel" id="syncPanel">
           <h2>Sync across devices</h2>
@@ -349,6 +362,7 @@
 <script src="practice-bank.js"></script>
 <script src="subtopics.js"></script>
 <script src="practice-logic.js"></script>
+<script src="ai.js"></script>
 <script src="practice.js"></script>
 
 <script src="keys.js"></script>

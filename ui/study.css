@@ -471,3 +471,19 @@ aside.side .status { overflow-wrap: anywhere; display: -webkit-box; -webkit-line
 .proj .step input[type=date] { width: auto; font-size: 12px; padding: 2px 4px; }
 .proj.add summary { color: var(--scree); }
 .focusbar[hidden] { display: none; }
+
+/* AI marking */
+.mks .why { display: block; margin-top: 3px; font-size: 13px; color: var(--scree); }
+.mks label.ai-no { border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.mks label.ai-no:has(input:checked) { border-color: var(--good); background: color-mix(in srgb, var(--good) 8%, transparent); }
+.aifb { padding: 12px 14px; border-radius: 10px; background: color-mix(in srgb, var(--good) 7%, var(--paper)); border: 1px solid color-mix(in srgb, var(--good) 30%, var(--line)); font-size: 14px; }
+.aifb ul { margin: 4px 0 8px; padding-left: 20px; }
+.aifb .ai-miss b, .aifb .ai-wrong b { color: var(--accent); }
+.aifb .ai-good b { color: var(--good); }
+.aitip { padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--warn) 10%, var(--paper)); border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line)); font-size: 14px; }
+.aitip b { margin-right: 6px; }
+.qphoto { display: flex; gap: 10px; align-items: flex-end; }
+.qphoto img { max-width: 100%; max-height: 260px; border-radius: 8px; border: 1px solid var(--line); }
+.aigen { margin-top: 12px; }
+label.btn { cursor: pointer; }
+.aifb + .small { margin-top: 4px; }

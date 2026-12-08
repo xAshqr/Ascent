@@ -215,9 +215,68 @@ pub async fn sync_http(
     Ok(serde_json::json!({ "status": status, "body": String::from_utf8_lossy(&buf) }))
 }
 
+/// Whether a page may send an AI request here: https to Google's Gemini API or Groq, nothing else.
+fn allowed_ai_url(url: &str) -> Option<Url> {
+    let parsed = Url::parse(url).ok()?;
+    if parsed.scheme() != "https" {
+        return None;
+    }
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    if host == "generativelanguage.googleapis.com" || host == "api.groq.com" {
+        Some(parsed)
+    } else {
+        None
+    }
+}
+
+/// One request to the AI marking service (Gemini or Groq), with your own free key. Goes through
+/// the app so the page doesn't depend on those services allowing browser requests.
+/// Answers { status, body }, error statuses included.
+#[tauri::command]
+pub async fn ai_http(
+    method: String,
+    url: String,
+    headers: HashMap<String, String>,
+    body: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let target = allowed_ai_url(&url).ok_or("Ascent only sends AI requests to Gemini or Groq")?;
+    let mut req = ureq::request(&method, target.as_str()).timeout(Duration::from_secs(120));
+    for (k, v) in &headers {
+        req = req.set(k, v);
+    }
+    let result = match body {
+        Some(b) => req.send_string(&b),
+        None => req.call(),
+    };
+    let resp = match result {
+        Ok(r) => r,
+        Err(ureq::Error::Status(_, r)) => r,
+        Err(e) => return Err(e.to_string()),
+    };
+    let status = resp.status();
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take(20_000_000)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({ "status": status, "body": String::from_utf8_lossy(&buf) }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ai_requests_only_go_to_gemini_or_groq() {
+        assert!(allowed_ai_url(
+            "https://generativelanguage.googleapis.com/v1beta/models/x:generateContent"
+        )
+        .is_some());
+        assert!(allowed_ai_url("https://api.groq.com/openai/v1/chat/completions").is_some());
+        assert!(allowed_ai_url("http://api.groq.com/openai/v1/models").is_none());
+        assert!(allowed_ai_url("https://api.groq.com.evil.com/x").is_none());
+        assert!(allowed_ai_url("https://evil.example.com/x").is_none());
+    }
 
     #[test]
     fn sync_requests_only_go_to_supabase() {
